@@ -61,7 +61,6 @@
                 <th class="whitespace-nowrap px-4 py-3">{{ t('admin.accounts.modelCapabilities.reasoningLevels') }}</th>
                 <th class="whitespace-nowrap px-4 py-3">{{ t('admin.accounts.modelCapabilities.inputTypes') }}</th>
                 <th class="whitespace-nowrap px-4 py-3">{{ t('admin.accounts.modelCapabilities.context') }}</th>
-                <th class="whitespace-nowrap px-4 py-3">{{ t('admin.accounts.modelCapabilities.outputLimit') }}</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-gray-100 bg-white dark:divide-dark-700 dark:bg-dark-900">
@@ -152,23 +151,18 @@
                       {{ t('admin.accounts.modelCapabilities.maxInput', { value: formatTokens(row.maxInputTokens) }) }}
                     </span>
                     <span
-                      v-if="!row.contextWindow && !row.maxContextWindow && !row.maxInputTokens"
+                      v-if="row.maxOutputTokens"
+                      class="rounded-md bg-amber-100 px-2 py-0.5 text-xs text-amber-700 dark:bg-amber-500/20 dark:text-amber-300"
+                    >
+                      {{ t('admin.accounts.modelCapabilities.maxOutput', { value: formatTokens(row.maxOutputTokens) }) }}
+                    </span>
+                    <span
+                      v-if="!row.contextWindow && !row.maxContextWindow && !row.maxInputTokens && !row.maxOutputTokens"
                       class="text-xs text-gray-500 dark:text-gray-400"
                     >
                       {{ t('admin.accounts.modelCapabilities.undeclared') }}
                     </span>
                   </div>
-                </td>
-                <td class="whitespace-nowrap px-4 py-3 tabular-nums">
-                  <span
-                    v-if="row.maxOutputTokens"
-                    class="inline-block rounded-md bg-amber-100 px-2 py-0.5 text-xs text-amber-700 dark:bg-amber-500/20 dark:text-amber-300"
-                  >
-                    {{ formatTokens(row.maxOutputTokens) }}
-                  </span>
-                  <span v-else class="text-xs text-gray-500 dark:text-gray-400">
-                    {{ t('admin.accounts.modelCapabilities.undeclared') }}
-                  </span>
                 </td>
               </tr>
             </tbody>
