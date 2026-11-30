@@ -1221,6 +1221,7 @@ export default {
           responses: 'Responses',
           chatCompletions: 'Chat Completions',
           embeddings: 'Embeddings',
+          audioSpeech: '语音合成',
           images: 'Images',
           gemini: 'Gemini 原生'
         },

@@ -528,7 +528,7 @@ describe('BulkEditAccountModal', () => {
     expect(mixed.find('#bulk-edit-openai-image-size-tiers-enabled').exists()).toBe(false)
   })
 
-  it('端点能力默认值提交 null，表示恢复两个默认端点', async () => {
+  it('端点能力默认值提交 null，表示恢复三个默认端点', async () => {
     const wrapper = mountModal({
       selectedPlatforms: ['openai'],
       selectedTypes: ['apikey']
@@ -580,6 +580,7 @@ describe('BulkEditAccountModal', () => {
     await wrapper.get('#bulk-edit-openai-responses-mode-enabled').setValue(true)
     await wrapper.get('[data-testid="bulk-edit-openai-responses-mode-select"]').setValue('force_chat_completions')
     await wrapper.get('[data-testid="bulk-edit-openai-endpoint-capability-chat_completions"]').setValue(false)
+    await wrapper.get('[data-testid="bulk-edit-openai-endpoint-capability-audio_speech"]').setValue(false)
 
     expect((wrapper.get('[data-testid="bulk-edit-openai-responses-mode-select"]').element as HTMLSelectElement).value)
       .toBe('auto')
@@ -597,6 +598,7 @@ describe('BulkEditAccountModal', () => {
     const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['apikey'] })
     await wrapper.get('#bulk-edit-openai-endpoint-capabilities-enabled').setValue(true)
     await wrapper.get('[data-testid="bulk-edit-openai-endpoint-capability-embeddings"]').setValue(false)
+    await wrapper.get('[data-testid="bulk-edit-openai-endpoint-capability-audio_speech"]').setValue(false)
     await wrapper.get('[data-testid="bulk-edit-openai-endpoint-capability-seedance"]').setValue(true)
     await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
     await flushPromises()
@@ -652,6 +654,7 @@ describe('BulkEditAccountModal', () => {
       selectedTypes: ['apikey']
     })
     await wrapper.get('#bulk-edit-openai-endpoint-capabilities-enabled').setValue(true)
+    await wrapper.get('[data-testid="bulk-edit-openai-endpoint-capability-audio_speech"]').setValue(false)
     await wrapper.get('[data-testid="bulk-edit-openai-endpoint-capability-chat_completions"]').setValue(false)
     await wrapper.get('[data-testid="bulk-edit-openai-endpoint-capability-embeddings"]').setValue(false)
 

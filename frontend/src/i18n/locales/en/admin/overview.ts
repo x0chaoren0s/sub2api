@@ -1224,6 +1224,7 @@ export default {
           responses: 'Responses',
           chatCompletions: 'Chat Completions',
           embeddings: 'Embeddings',
+          audioSpeech: 'Speech synthesis',
           images: 'Images',
           gemini: 'Gemini Native'
         },

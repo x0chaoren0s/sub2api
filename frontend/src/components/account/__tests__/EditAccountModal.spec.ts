@@ -343,16 +343,32 @@ describe('EditAccountModal', () => {
     account.credentials = {
       media_provider: 'cloudflare',
       base_url: `https://api.cloudflare.com/client/v4/accounts/${'b'.repeat(32)}/ai`,
-      openai_capabilities: ['embeddings']
+      openai_capabilities: ['embeddings', 'audio_speech']
     }
     account.credentials_status = { has_api_key: true }
     updateAccountMock.mockReset().mockResolvedValue(account)
     const wrapper = mountModal(account)
     expect(wrapper.get<HTMLInputElement>('[data-testid="cloudflare-account-id"]').element.value).toBe('b'.repeat(32))
+    expect(wrapper.get<HTMLInputElement>('[data-testid="openai-endpoint-capability-audio_speech"]').element.checked).toBe(true)
     await wrapper.get('form#edit-account-form').trigger('submit.prevent')
     await flushPromises()
     expect(updateAccountMock.mock.calls[0][1].credentials).toMatchObject(account.credentials)
     expect(updateAccountMock.mock.calls[0][1].credentials).not.toHaveProperty('api_key')
+    wrapper.unmount()
+  })
+
+  it.each([
+    [undefined, true],
+    [['chat_completions', 'embeddings'], false]
+  ])('reads speech defaults without widening explicitly saved capabilities (%s)', async (capabilities, speechChecked) => {
+    const account = buildAccount()
+    if (capabilities) account.credentials.openai_capabilities = capabilities
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    const wrapper = mountModal(account)
+    expect(wrapper.get<HTMLInputElement>('[data-testid="openai-endpoint-capability-audio_speech"]').element.checked).toBe(speechChecked)
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateAccountMock.mock.calls[0][1].credentials.openai_capabilities).toEqual(capabilities)
     wrapper.unmount()
   })
 

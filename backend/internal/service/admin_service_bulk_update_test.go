@@ -329,7 +329,7 @@ func TestAdminServiceBulkUpdateAccounts_NormalizesOpenAISettings(t *testing.T) {
 	result, err := svc.BulkUpdateAccounts(context.Background(), &BulkUpdateAccountsInput{
 		AccountIDs: []int64{1, 2},
 		Credentials: map[string]any{
-			openAIEndpointCapabilitiesCredentialKey: []any{"chat_completions", "embeddings"},
+			openAIEndpointCapabilitiesCredentialKey: []any{"chat_completions", "embeddings", "audio_speech"},
 		},
 		Extra: map[string]any{
 			openAILongContextBillingEnabledKey: true,
@@ -346,6 +346,19 @@ func TestAdminServiceBulkUpdateAccounts_NormalizesOpenAISettings(t *testing.T) {
 	require.Equal(t, true, repo.lastBulkUpdate.Extra[openAILongContextBillingEnabledKey])
 	require.Contains(t, repo.lastBulkUpdate.Extra, "openai_responses_mode")
 	require.Nil(t, repo.lastBulkUpdate.Extra["openai_responses_mode"])
+}
+
+func TestBulkOpenAIEndpointCapabilitiesPreserveExplicitSubsets(t *testing.T) {
+	for _, values := range [][]string{
+		{"chat_completions", "embeddings"},
+		{"audio_speech"},
+		{"embeddings", "audio_speech"},
+	} {
+		got, chat, err := normalizeBulkOpenAIEndpointCapabilities(values)
+		require.NoError(t, err)
+		require.Equal(t, values, got)
+		require.Equal(t, values[0] == "chat_completions", chat)
+	}
 }
 
 func TestAdminServiceBulkUpdateAccounts_AcceptsLongContextAccountTypes(t *testing.T) {

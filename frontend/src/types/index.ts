@@ -698,6 +698,7 @@ export type CompositeRouteEndpoint =
   | 'responses'
   | 'chat_completions'
   | 'embeddings'
+  | 'audio_speech'
   | 'images'
   | 'gemini'
 
@@ -1606,7 +1607,7 @@ export interface CodexUsageSnapshot {
 
 export type OpenAICompactMode = 'auto' | 'force_on' | 'force_off'
 export type OpenAIResponsesMode = 'auto' | 'force_responses' | 'force_chat_completions'
-export type OpenAIEndpointCapability = 'chat_completions' | 'embeddings' | 'seedance'
+export type OpenAIEndpointCapability = 'chat_completions' | 'embeddings' | 'seedance' | 'audio_speech'
 
 export interface OpenAICompactState {
   openai_compact_mode?: OpenAICompactMode
