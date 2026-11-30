@@ -569,7 +569,7 @@ func TestAccountHandlerSyncUpstreamModels_MetadataEnrichmentFailureReturnsWarnin
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
 	require.Equal(t, []string{"x-preview-f-free"}, resp.Data.Models)
 	require.Len(t, resp.Data.Warnings, 1)
-	require.Equal(t, "upstream_model_metadata_incomplete", resp.Data.Warnings[0].Code)
+	require.Equal(t, "upstream_model_metadata_partial", resp.Data.Warnings[0].Code)
 }
 
 func TestAccountHandlerGetAvailableModels_TypeSafeOnlyReturnsJev(t *testing.T) {

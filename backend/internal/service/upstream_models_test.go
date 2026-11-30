@@ -219,7 +219,8 @@ func TestSyncUpstreamModelCatalogForSchedulingPrunesSnapshotWhenCapabilitiesUnav
 			if retainListed {
 				require.Equal(t, int64(128000), snapshot.Models["listed"].ContextWindow)
 			} else {
-				require.Empty(t, snapshot.Models)
+				require.Equal(t, "listed", snapshot.Models["listed"].ID)
+				require.Zero(t, snapshot.Models["listed"].ContextWindow)
 			}
 		})
 	}
@@ -232,7 +233,6 @@ func TestSyncUpstreamModelCatalogForSchedulingRejectsUnavailableOrStaleLists(t *
 	}{
 		{"auth failure", `{}`, "", http.StatusForbidden},
 		{"upstream failure", `{}`, "", http.StatusBadGateway},
-		{"empty catalog", `{"data":[]}`, "", http.StatusOK},
 		{"invalid catalog", `invalid`, "", http.StatusOK},
 		{"snapshot fallback", `{"data":[{"id":"stale"}]}`, "snapshot", http.StatusOK},
 		{"builtin fallback", `{"data":[{"id":"stale"}]}`, "builtin", http.StatusOK},
@@ -971,7 +971,7 @@ func TestSyncUpstreamModelCatalogUsesConfiguredModelsWhenListEndpointUnsupported
 	account.SetUpstreamModelMetadataSnapshot(UpstreamModelMetadataSnapshot{Models: map[string]UpstreamModelMetadata{
 		"old-live-model": {ID: "old-live-model", ContextWindow: 256000},
 	}})
-	catalog, err := svc.SyncUpstreamModelCatalogForScheduling(context.Background(), account)
+	catalog, err := svc.SyncUpstreamModelCatalog(context.Background(), account)
 	require.NoError(t, err)
 	require.Contains(t, account.GetUpstreamModelMetadataSnapshot().Models, "old-live-model", "an unavailable model-list endpoint is not evidence of removal")
 	require.Equal(t, []string{"glm-5.3"}, catalog.Models)
@@ -1171,7 +1171,7 @@ func TestSyncUpstreamModelCatalogClassifiesSnapshotPersistenceFailureAsInternal(
 }
 
 // Scenario: 元数据源失败时保留已有快照。
-func TestSyncUpstreamModelCatalogDoesNotOverwriteSnapshotWhenRegistryFails(t *testing.T) {
+func TestSyncUpstreamModelCatalogRetainsKnownFieldsWhenRegistryFails(t *testing.T) {
 	upstream := &httpUpstreamRecorder{responses: []*http.Response{
 		{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"data":[{"id":"x-preview-f-free"}]}`))},
 		{StatusCode: http.StatusBadGateway, Body: io.NopCloser(strings.NewReader(`{"error":"unavailable"}`))},
@@ -1188,15 +1188,12 @@ func TestSyncUpstreamModelCatalogDoesNotOverwriteSnapshotWhenRegistryFails(t *te
 	})
 	require.NoError(t, err)
 	require.Equal(t, []string{"x-preview-f-free"}, catalog.Models)
-	require.Empty(t, catalog.Metadata)
-	require.Equal(t, []UpstreamModelSyncWarning{{
-		Code:    UpstreamModelMetadataIncompleteCode,
-		Message: "Model IDs were synced, but capability metadata is incomplete.",
-	}}, catalog.Warnings)
-	require.Nil(t, repo.updates, "a failed metadata enrichment must not erase a previously saved snapshot")
+	require.True(t, *catalog.Metadata["x-preview-f-free"].Reasoning)
+	require.Equal(t, UpstreamModelMetadataPartialCode, catalog.Warnings[0].Code)
+	require.NotNil(t, repo.updates, "known metadata must survive a failed registry enrichment")
 }
 
-func TestSyncUpstreamModelCatalogDoesNotPersistPartialMetadataWhenRegistryFails(t *testing.T) {
+func TestSyncUpstreamModelCatalogPersistsPartialMetadataAndPreservesKnownFields(t *testing.T) {
 	upstream := &httpUpstreamRecorder{responses: []*http.Response{
 		{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"models":[{
 			"id":"partially-described-model",
@@ -1219,8 +1216,10 @@ func TestSyncUpstreamModelCatalogDoesNotPersistPartialMetadataWhenRegistryFails(
 	require.NoError(t, err)
 	require.Equal(t, []string{"partially-described-model"}, catalog.Models)
 	require.Equal(t, "Partial Model", catalog.Metadata["partially-described-model"].DisplayName)
-	require.Equal(t, UpstreamModelMetadataIncompleteCode, catalog.Warnings[0].Code)
-	require.Nil(t, repo.updates, "partial metadata must not replace a more complete persisted snapshot")
+	require.Equal(t, UpstreamModelMetadataPartialCode, catalog.Warnings[0].Code)
+	require.NotNil(t, repo.updates)
+	require.True(t, *catalog.Metadata["partially-described-model"].Reasoning)
+	require.Equal(t, []string{"low", "high"}, catalog.Metadata["partially-described-model"].SupportedReasoningLevels)
 }
 
 func TestSyncUpstreamModelCatalogPersistsTokenLimitsWithoutInventingCapabilities(t *testing.T) {
@@ -1310,7 +1309,7 @@ func TestSyncUpstreamModelCatalogIgnoresDedicatedMediaModelsForCompleteness(t *t
 	require.NoError(t, json.Unmarshal(encoded, &snapshot))
 	require.Contains(t, snapshot.Models, "gpt-6-astra")
 	require.Equal(t, []string{"low", "medium", "high", "xhigh", "max"}, snapshot.Models["gpt-6-astra"].SupportedReasoningLevels)
-	require.NotContains(t, snapshot.Models, "gpt-image-2")
+	require.Contains(t, snapshot.Models, "gpt-image-2", "dedicated metadata belongs in the general catalog")
 }
 
 func TestFetchUpstreamSupportedModelsUsesConfiguredBodyLimit(t *testing.T) {
@@ -1500,7 +1499,8 @@ func TestSyncUpstreamModelCatalogPersistsCompleteModelsWhenSomeRemainIncomplete(
 	var snapshot UpstreamModelMetadataSnapshot
 	require.NoError(t, json.Unmarshal(encoded, &snapshot))
 	require.Contains(t, snapshot.Models, "complete-model")
-	require.NotContains(t, snapshot.Models, "incomplete-model")
+	require.Contains(t, snapshot.Models, "incomplete-model")
+	require.Equal(t, "Incomplete Only", snapshot.Models["incomplete-model"].DisplayName)
 	require.Equal(t, []string{"low", "high"}, snapshot.Models["complete-model"].SupportedReasoningLevels)
 }
 
@@ -1601,7 +1601,7 @@ func TestSyncUpstreamModelCatalogAstraPartialRefreshPreservesKnownCapabilities(t
 	snapshot := account.GetUpstreamModelMetadataSnapshot()
 	require.Equal(t, old, snapshot.Models["still-listed"])
 	require.NotContains(t, snapshot.Models, "removed")
-	require.NotContains(t, snapshot.Models, "gpt-image-2")
+	require.Contains(t, snapshot.Models, "gpt-image-2", "discovered dedicated models remain in the generic catalog")
 	require.Contains(t, snapshot.Models, "mapped-only")
 	astra := snapshot.Models["gpt-6-astra"]
 	require.Equal(t, int64(1050000), astra.ContextWindow)

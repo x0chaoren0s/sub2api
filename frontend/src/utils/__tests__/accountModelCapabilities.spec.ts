@@ -5,6 +5,55 @@ import {
 } from '../accountModelCapabilities'
 
 describe('accountModelCapabilities', () => {
+  it('preserves omitted versus empty endpoints and authoritative empty catalogs', () => {
+    const snapshot = parseUpstreamModelMetadataSnapshot({
+      upstream_model_metadata: {
+        catalog_model_ids: [],
+        models: {
+          declared: {
+            id: 'declared', service_kinds: ['images'], output_modalities: ['image'],
+            declared_endpoints: ['/v1/images/generations'], supported_endpoints: [],
+            classification_source: 'upstream'
+          },
+          unknown: { id: 'unknown' }
+        }
+      }
+    })
+    expect(snapshot?.catalog_model_ids).toEqual([])
+    expect(snapshot?.models?.declared).toMatchObject({
+      service_kinds: ['images'], output_modalities: ['image'],
+      supported_endpoints: [], classification_source: 'upstream'
+    })
+    expect(snapshot?.models?.unknown.supported_endpoints).toBeUndefined()
+    expect(buildAccountModelCapabilityRows({
+      credentials: { model_mapping: { retired: 'retired' } },
+      extra: { upstream_model_metadata: { catalog_model_ids: [], models: {} } }
+    })).toEqual([])
+  })
+
+  it('shows dedicated service metadata and ID-only catalog rows without assuming chat', () => {
+    const rows = buildAccountModelCapabilityRows({
+      extra: { upstream_model_metadata: {
+        catalog_model_ids: ['vector', 'id-only'],
+        models: {
+          vector: {
+            id: 'vector', service_kinds: ['embeddings'], input_modalities: ['text'],
+            output_modalities: ['embeddings'], declared_endpoints: ['/v1/embeddings'],
+            supported_endpoints: [], classification_source: 'upstream'
+          }
+        }
+      } }
+    })
+    expect(rows.map(row => row.id)).toEqual(['id-only', 'vector'])
+    expect(rows[1]).toMatchObject({
+      serviceKinds: ['embeddings'], outputModalities: ['embeddings'],
+      supportedEndpoints: [], integrationStatus: 'discovered_only', hasMetadata: true
+    })
+    expect(rows[0]).toMatchObject({
+      serviceKinds: ['unknown'], integrationStatus: 'unverified'
+    })
+  })
+
   it('keeps declared multipliers, free tiers and badges through model aliases', () => {
     const rows = buildAccountModelCapabilityRows({
       credentials: { model_mapping: { 'free-alias': 'free' } },

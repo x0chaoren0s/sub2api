@@ -632,6 +632,11 @@ export interface UpstreamModelMetadata {
   default_reasoning_level?: string
   supported_reasoning_levels?: string[]
   input_modalities?: string[]
+  service_kinds?: string[]
+  output_modalities?: string[]
+  declared_endpoints?: string[]
+  supported_endpoints?: string[]
+  classification_source?: string
   context_window?: number
   max_context_window?: number
   max_input_tokens?: number

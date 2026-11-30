@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -43,6 +43,11 @@ type UpstreamModelMetadata struct {
 	DefaultReasoningLevel    string                     `json:"default_reasoning_level,omitempty"`
 	SupportedReasoningLevels []string                   `json:"supported_reasoning_levels,omitempty"`
 	InputModalities          []string                   `json:"input_modalities,omitempty"`
+	OutputModalities         []string                   `json:"output_modalities,omitempty"`
+	ServiceKinds             []string                   `json:"service_kinds,omitempty"`
+	DeclaredEndpoints        []string                   `json:"declared_endpoints,omitempty"`
+	SupportedEndpoints       []string                   `json:"supported_endpoints,omitempty"`
+	ClassificationSource     string                     `json:"classification_source,omitempty"`
 	ContextWindow            int64                      `json:"context_window,omitempty"`
 	MaxContextWindow         int64                      `json:"max_context_window,omitempty"`
 	MaxInputTokens           int64                      `json:"max_input_tokens,omitempty"`
@@ -51,9 +56,10 @@ type UpstreamModelMetadata struct {
 }
 
 type UpstreamModelMetadataSnapshot struct {
-	Source   string                           `json:"source"`
-	SyncedAt string                           `json:"synced_at"`
-	Models   map[string]UpstreamModelMetadata `json:"models"`
+	Source          string                           `json:"source"`
+	SyncedAt        string                           `json:"synced_at"`
+	Models          map[string]UpstreamModelMetadata `json:"models"`
+	CatalogModelIDs []string                         `json:"catalog_model_ids,omitempty"`
 }
 
 type UpstreamModelCatalog struct {
@@ -114,6 +120,7 @@ func (a *Account) SetUpstreamModelMetadataSnapshot(snapshot UpstreamModelMetadat
 	if a == nil {
 		return
 	}
+	a.modelServiceSnapshot = nil
 	if a.Extra == nil {
 		a.Extra = make(map[string]any)
 	}
@@ -121,7 +128,13 @@ func (a *Account) SetUpstreamModelMetadataSnapshot(snapshot UpstreamModelMetadat
 }
 
 func (a *Account) GetUpstreamModelMetadataSnapshot() *UpstreamModelMetadataSnapshot {
-	if a == nil || a.Extra == nil {
+	if a == nil {
+		return nil
+	}
+	if a.modelServiceSnapshot != nil {
+		return a.modelServiceSnapshot
+	}
+	if a.Extra == nil {
 		return nil
 	}
 	raw, ok := a.Extra[UpstreamModelMetadataExtraKey]
@@ -133,7 +146,7 @@ func (a *Account) GetUpstreamModelMetadataSnapshot() *UpstreamModelMetadataSnaps
 		return nil
 	}
 	var snapshot UpstreamModelMetadataSnapshot
-	if err := json.Unmarshal(body, &snapshot); err != nil || len(snapshot.Models) == 0 {
+	if err := json.Unmarshal(body, &snapshot); err != nil || (len(snapshot.Models) == 0 && snapshot.CatalogModelIDs == nil) {
 		return nil
 	}
 	return &snapshot
@@ -220,13 +233,8 @@ func (s *AccountTestService) FetchUpstreamSupportedModels(ctx context.Context, a
 
 // SyncUpstreamModelCatalog fetches the account's live model list, enriches
 // missing capability fields from the provider registry used by the upstream,
-// and persists a normalized account snapshot when complete metadata is available.
-//
-// Persistence is per-model: models with complete capability fields are saved even
-// when other IDs in the same sync remain incomplete. An incomplete warning is
-// still returned so admins can tell ID sync succeeded without a full capability
-// snapshot. When no model is complete, the existing account snapshot is left
-// untouched.
+// and persists every discovered entry, including ID-only and specialized models.
+// Missing chat capability fields produce a warning without discarding entries.
 func (s *AccountTestService) SyncUpstreamModelCatalog(ctx context.Context, account *Account) (*UpstreamModelCatalog, error) {
 	return s.syncUpstreamModelCatalog(ctx, account, false)
 }
@@ -239,6 +247,13 @@ func (s *AccountTestService) SyncUpstreamModelCatalogForScheduling(ctx context.C
 }
 
 func (s *AccountTestService) syncUpstreamModelCatalog(ctx context.Context, account *Account, syncScheduling bool) (*UpstreamModelCatalog, error) {
+	if account != nil && account.IsCredentialShadow() && account.IsOpenAIOAuth() {
+		credentialAccount, err := resolveCredentialAccount(ctx, s.accountRepo, account)
+		if err != nil {
+			return nil, newUpstreamModelSyncConfigError("Failed to resolve OpenAI account credentials", err)
+		}
+		ctx = WithUpstreamModelCatalogCredentialAccount(ctx, credentialAccount)
+	}
 	fetched, err := s.fetchUpstreamModelListWithObservation(ctx, account)
 	var (
 		models          []string
@@ -253,7 +268,7 @@ func (s *AccountTestService) syncUpstreamModelCatalog(ctx context.Context, accou
 	liveListAvailable := err == nil
 	if err != nil {
 		configuredModels := configuredUpstreamModelsForCapabilitySync(account)
-		if !upstreamModelListEndpointUnsupported(err) || len(configuredModels) == 0 {
+		if syncScheduling || !upstreamModelListEndpointUnsupported(err) || len(configuredModels) == 0 {
 			s.keepGrokCatalogFailure(ctx, account, grokObservation)
 			return nil, err
 		}
@@ -273,6 +288,8 @@ func (s *AccountTestService) syncUpstreamModelCatalog(ctx context.Context, accou
 			"status_code", upstreamModelSyncStatusCode(err),
 			"model_count", len(models),
 		)
+	} else if _, atomicPersistence := s.accountRepo.(UpstreamModelCatalogPersister); atomicPersistence && account.ID > 0 {
+		ctx = WithUpstreamModelCatalogGrokObservation(ctx, grokObservation)
 	} else if saveErr := s.saveGrokCatalogObservation(ctx, account, grokObservation); saveErr != nil {
 		return nil, newUpstreamModelSyncInternalError("Failed to save upstream model catalog", saveErr)
 	}
@@ -308,138 +325,83 @@ func (s *AccountTestService) syncUpstreamModelCatalog(ctx context.Context, accou
 	if !authoritativeList {
 		enrichIDs = dedupeAndSortModelIDs(append(append([]string{}, models...), configuredUpstreamModelsForCapabilitySync(account)...))
 	}
-	// Dedicated image/video generators are not Codex agent catalog entries and often
-	// omit context windows in public registries. Keep them out of completeness checks
-	// so they do not mask successful agent-model capability sync.
-	capabilityIDs := capabilitySyncModelIDs(enrichIDs)
-
+	capabilityIDs := make([]string, 0, len(enrichIDs))
+	for _, id := range capabilitySyncModelIDs(enrichIDs) {
+		entry := catalog.Metadata[id]
+		kinds := ModelServiceKinds(entry)
+		if entry.SupportedEndpoints != nil && len(entry.SupportedEndpoints) == 0 {
+			continue
+		}
+		if len(kinds) == 0 || slices.Contains(kinds, "chat") {
+			capabilityIDs = append(capabilityIDs, id)
+		}
+	}
 	source := "upstream"
 	if upstreamCatalogNeedsRegistry(capabilityIDs, catalog.Metadata) {
-		if registryMetadata, registryErr := s.fetchModelsDevMetadata(ctx, account, enrichIDs); registryErr == nil {
+		if registryMetadata, registryErr := s.fetchModelsDevMetadata(ctx, account, capabilityIDs); registryErr == nil {
 			for modelID, fallback := range registryMetadata {
-				current := catalog.Metadata[modelID]
-				merged, changed := mergeUpstreamModelMetadata(current, fallback)
+				merged, changed := mergeUpstreamModelMetadata(catalog.Metadata[modelID], fallback)
 				catalog.Metadata[modelID] = merged
 				if changed {
 					source = "models.dev"
 				}
 			}
 		} else {
-			slog.Warn("upstream model capability metadata enrichment failed",
-				"account_id", upstreamModelSyncAccountID(account),
-				"platform", upstreamModelSyncPlatform(account),
-				"error", registryErr,
-			)
+			slog.Warn("upstream model capability metadata enrichment failed", "account_id", upstreamModelSyncAccountID(account), "error", registryErr)
 		}
 	}
-
-	completeMetadata := completeUpstreamModelMetadataSubset(capabilityIDs, catalog.Metadata)
-	// Token limits and declared credit multipliers are useful even when reasoning
-	// or modality metadata is unavailable. Persist those known fields separately.
-	for _, modelID := range capabilityIDs {
-		if _, complete := completeMetadata[modelID]; complete {
-			continue
-		}
-		entry := catalog.Metadata[modelID]
-		if entry.ContextWindow <= 0 && entry.MaxContextWindow <= 0 && entry.MaxInputTokens <= 0 && entry.MaxOutputTokens <= 0 && entry.CreditMultiplier == "" && len(entry.PricingLabels) == 0 {
-			continue
-		}
-		if completeMetadata == nil {
-			completeMetadata = make(map[string]UpstreamModelMetadata)
-		}
-		completeMetadata[modelID] = UpstreamModelMetadata{ID: modelID, ContextWindow: entry.ContextWindow,
-			MaxContextWindow: entry.MaxContextWindow, MaxInputTokens: entry.MaxInputTokens, MaxOutputTokens: entry.MaxOutputTokens,
-			CreditMultiplier: entry.CreditMultiplier, PricingLabels: entry.PricingLabels}
-	}
-	persistedCapabilities := false
 	previous := account.GetUpstreamModelMetadataSnapshot()
-	if (len(completeMetadata) > 0 || (authoritativeList && previous != nil)) && account != nil && account.ID > 0 && s.accountRepo != nil {
-		if completeMetadata == nil {
-			completeMetadata = make(map[string]UpstreamModelMetadata)
-		}
-		// Retain known metadata only for models still listed or explicitly mapped.
+	metadata := make(map[string]UpstreamModelMetadata, len(enrichIDs))
+	for _, id := range enrichIDs {
+		entry := catalog.Metadata[id]
+		entry.ID = id
 		if previous != nil {
-			retainedModels := capabilityIDs
-			if !liveListAvailable {
-				retainedModels = append([]string(nil), capabilityIDs...)
-				for modelID := range previous.Models {
-					retainedModels = append(retainedModels, modelID)
+			if old, exists := previous.Models[id]; exists {
+				entry, _ = mergeUpstreamModelMetadata(entry, old)
+				if entry.CodexToolCapabilities == nil {
+					entry.CodexToolCapabilities = make(map[string]json.RawMessage)
 				}
-			}
-			for _, modelID := range retainedModels {
-				old, exists := previous.Models[modelID]
-				if !exists {
-					continue
-				}
-				if entry, ok := completeMetadata[modelID]; ok {
-					entry, _ = mergeUpstreamModelMetadata(entry, old)
-					if entry.CodexToolCapabilities == nil {
-						entry.CodexToolCapabilities = make(map[string]json.RawMessage)
-					}
-					applyCodexToolCapabilities(entry.CodexToolCapabilities, old.CodexToolCapabilities, false)
-					completeMetadata[modelID] = entry
-				} else {
-					completeMetadata[modelID] = old
-				}
+				applyCodexToolCapabilities(entry.CodexToolCapabilities, old.CodexToolCapabilities, false)
 			}
 		}
-		snapshot := UpstreamModelMetadataSnapshot{
-			Source:   source,
-			SyncedAt: time.Now().UTC().Format(time.RFC3339),
-			Models:   completeMetadata,
-		}
-		if err := s.accountRepo.UpdateExtra(ctx, account.ID, map[string]any{UpstreamModelMetadataExtraKey: snapshot}); err != nil {
-			return nil, newUpstreamModelSyncInternalError("Failed to save upstream model metadata", err)
-		}
-		account.SetUpstreamModelMetadataSnapshot(snapshot)
-		persistedCapabilities = true
+		metadata[id] = entry
 	}
-
-	if upstreamCatalogNeedsRegistry(capabilityIDs, catalog.Metadata) {
-		if persistedCapabilities {
-			catalog.Warnings = append(catalog.Warnings, UpstreamModelSyncWarning{
-				Code:    UpstreamModelMetadataPartialCode,
-				Message: "Some model capabilities were saved; remaining models are still incomplete.",
-			})
+	if !liveListAvailable && previous != nil {
+		for id, entry := range previous.Models {
+			if _, exists := metadata[id]; !exists {
+				metadata[id] = entry
+			}
+		}
+	}
+	snapshot := UpstreamModelMetadataSnapshot{Source: source, SyncedAt: time.Now().UTC().Format(time.RFC3339Nano), Models: metadata}
+	if authoritativeList {
+		snapshot.CatalogModelIDs = append([]string{}, models...)
+	} else if previous != nil {
+		snapshot.CatalogModelIDs = previous.CatalogModelIDs
+	}
+	if account != nil && account.ID > 0 && s.accountRepo != nil {
+		if persister, ok := s.accountRepo.(UpstreamModelCatalogPersister); ok {
+			updated, saveErr := persister.PersistUpstreamModelCatalog(ctx, account, snapshot, models, authoritativeList)
+			if saveErr != nil {
+				return nil, newUpstreamModelSyncInternalError("Failed to save upstream model catalog", saveErr)
+			}
+			account.Credentials, account.Extra = updated.Credentials, updated.Extra
+		} else if authoritativeList {
+			return nil, newUpstreamModelSyncInternalError("Atomic upstream catalog persistence is unavailable", nil)
 		} else {
-			catalog.Warnings = append(catalog.Warnings, UpstreamModelSyncWarning{
-				Code:    UpstreamModelMetadataIncompleteCode,
-				Message: "Model IDs were synced, but capability metadata is incomplete.",
-			})
+			if saveErr := s.accountRepo.UpdateExtra(ctx, account.ID, map[string]any{UpstreamModelMetadataExtraKey: snapshot}); saveErr != nil {
+				return nil, newUpstreamModelSyncInternalError("Failed to save upstream model metadata", saveErr)
+			}
+			account.SetUpstreamModelMetadataSnapshot(snapshot)
 		}
+		invalidateUpstreamModelProtocolCatalog(account)
 	}
-	// The model-details sync and the account editor share this entry point.
-	// A successful manual refresh replaces stale restrictions, including the
-	// unrestricted case. Aliases remain valid only while their target is listed.
-	if authoritativeList && account != nil && account.ID > 0 && s.accountRepo != nil && !account.IsCredentialShadow() {
-		previousMapping := stringMappingFromRaw(account.Credentials["model_mapping"])
-		listed := make(map[string]bool, len(models))
-		for _, modelID := range models {
-			listed[modelID] = true
-		}
-		mapping := make(map[string]string, len(models))
-		for source, target := range previousMapping {
-			if listed[target] {
-				mapping[source] = target
-			}
-		}
-		for _, modelID := range models {
-			if !mappingSupportsRequestedModel(mapping, modelID) {
-				mapping[modelID] = modelID
-			}
-		}
-		catalog.ModelMapping = mapping
-		if !maps.Equal(previousMapping, mapping) {
-			updatedMapping := make(map[string]any, len(mapping))
-			for source, target := range mapping {
-				updatedMapping[source] = target
-			}
-			credentials := shallowCopyMap(account.Credentials)
-			credentials["model_mapping"] = updatedMapping
-			if err := persistAccountCredentials(ctx, s.accountRepo, account, credentials); err != nil {
-				return nil, newUpstreamModelSyncInternalError("Failed to save upstream scheduling models", err)
-			}
-		}
+	catalog.Metadata = metadata
+	if authoritativeList {
+		catalog.ModelMapping = stringMappingFromRaw(account.Credentials["model_mapping"])
+	}
+	if upstreamCatalogNeedsRegistry(capabilityIDs, catalog.Metadata) {
+		catalog.Warnings = append(catalog.Warnings, UpstreamModelSyncWarning{Code: UpstreamModelMetadataPartialCode, Message: "The model catalog was saved; some chat capability fields remain undeclared."})
 	}
 	return catalog, nil
 }
@@ -521,7 +483,7 @@ func upstreamModelMetadataIsUseful(metadata UpstreamModelMetadata) bool {
 		metadata.Reasoning != nil ||
 		len(metadata.SupportedReasoningLevels) > 0 ||
 		len(metadata.InputModalities) > 0 ||
-		len(metadata.CodexToolCapabilities) > 0 ||
+		len(metadata.OutputModalities) > 0 || len(metadata.ServiceKinds) > 0 || metadata.SupportedEndpoints != nil || metadata.DeclaredEndpoints != nil || len(metadata.CodexToolCapabilities) > 0 ||
 		metadata.ContextWindow > 0 ||
 		metadata.MaxContextWindow > 0 ||
 		metadata.MaxInputTokens > 0 ||
@@ -577,6 +539,27 @@ func completeUpstreamModelMetadataSubset(
 func mergeUpstreamModelMetadata(primary, fallback UpstreamModelMetadata) (UpstreamModelMetadata, bool) {
 	merged := primary
 	changed := false
+	authoritativeTask := primary.ClassificationSource == "cloudflare_workers_ai_task"
+	if !authoritativeTask && len(merged.OutputModalities) == 0 && len(fallback.OutputModalities) > 0 {
+		merged.OutputModalities = append([]string(nil), fallback.OutputModalities...)
+		changed = true
+	}
+	if !authoritativeTask && len(merged.ServiceKinds) == 0 && len(fallback.ServiceKinds) > 0 {
+		merged.ServiceKinds = append([]string(nil), fallback.ServiceKinds...)
+		changed = true
+	}
+	// Explicit [] is a revocation, not missing metadata.
+	if merged.SupportedEndpoints == nil && merged.DeclaredEndpoints == nil && fallback.SupportedEndpoints != nil {
+		merged.SupportedEndpoints = append([]string{}, fallback.SupportedEndpoints...)
+		changed = true
+	}
+	if merged.DeclaredEndpoints == nil && fallback.DeclaredEndpoints != nil {
+		merged.DeclaredEndpoints = append([]string{}, fallback.DeclaredEndpoints...)
+		changed = true
+	}
+	if merged.ClassificationSource == "" {
+		merged.ClassificationSource = fallback.ClassificationSource
+	}
 	if strings.TrimSpace(merged.ID) == "" && strings.TrimSpace(fallback.ID) != "" {
 		merged.ID = strings.TrimSpace(fallback.ID)
 		changed = true
@@ -602,7 +585,7 @@ func mergeUpstreamModelMetadata(primary, fallback UpstreamModelMetadata) (Upstre
 		merged.SupportedReasoningLevels = append([]string(nil), fallback.SupportedReasoningLevels...)
 		changed = true
 	}
-	if len(merged.InputModalities) == 0 && len(fallback.InputModalities) > 0 {
+	if !authoritativeTask && len(merged.InputModalities) == 0 && len(fallback.InputModalities) > 0 {
 		merged.InputModalities = append([]string(nil), fallback.InputModalities...)
 		changed = true
 	}
@@ -923,14 +906,17 @@ func (s *AccountTestService) fetchUpstreamModelListRequest(ctx context.Context, 
 		extractModels = extractGrokUpstreamModelIDs
 	}
 	models, err := extractModels(body)
+	if account.IsGrok() && errors.Is(err, errGrokCatalogEmpty) && validEmptyUpstreamCatalog(body) {
+		models, err = []string{}, nil
+	}
 	if err != nil {
 		if account.IsGrok() && errors.Is(err, errGrokCatalogEmpty) {
 			return nil, nil, req, newUpstreamModelSyncUpstreamError("Upstream returned no supported models", err)
 		}
 		return nil, nil, req, newUpstreamModelSyncUpstreamError("Upstream model list response was not valid JSON", err)
 	}
-	if len(models) == 0 {
-		return nil, nil, req, newUpstreamModelSyncUpstreamError("Upstream returned no supported models", nil)
+	if len(models) == 0 && !validEmptyUpstreamCatalog(body) {
+		return nil, nil, req, newUpstreamModelSyncUpstreamError("Upstream returned an invalid model catalog", nil)
 	}
 
 	return models, body, req, nil
@@ -977,15 +963,19 @@ func (s *AccountTestService) readUpstreamModelsResponse(req *http.Request, accou
 	}
 
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		message := fmt.Sprintf("Upstream model list request failed with HTTP %d", resp.StatusCode)
 		return nil, &UpstreamModelSyncError{
 			Kind:       UpstreamModelSyncErrorUpstream,
-			Message:    fmt.Sprintf("Upstream model list request failed with HTTP %d", resp.StatusCode),
+			Message:    message,
 			StatusCode: resp.StatusCode,
 			Err:        fmt.Errorf("upstream model list returned HTTP %d", resp.StatusCode),
 		}
 	}
 	if source := strings.ToLower(strings.TrimSpace(resp.Header.Get("X-Model-Catalog-Source"))); source != "" && source != "upstream" {
 		return nil, newUpstreamModelSyncUpstreamError("Upstream model refresh failed; the provider returned a fallback catalog", nil)
+	}
+	if isCCUpstreamErrorPayload(body) {
+		return nil, newUpstreamModelSyncUpstreamError("Upstream model catalog returned a business error", nil)
 	}
 	return body, nil
 }
@@ -1343,9 +1333,13 @@ func buildOpenAIAPIKeyModelsRequest(ctx context.Context, account *Account, valid
 // OAuth subscriptions do not expose the public Platform API /v1/models endpoint,
 // so treating them like API-key accounts makes the admin sync button fail locally.
 func (s *AccountTestService) buildOpenAIOAuthUpstreamModelsRequest(ctx context.Context, account *Account) (*http.Request, error) {
-	credentialAccount, err := resolveCredentialAccount(ctx, s.accountRepo, account)
-	if err != nil {
-		return nil, newUpstreamModelSyncConfigError("Failed to resolve OpenAI account credentials", err)
+	credentialAccount := UpstreamModelCatalogCredentialAccount(ctx)
+	if credentialAccount == nil {
+		var err error
+		credentialAccount, err = resolveCredentialAccount(ctx, s.accountRepo, account)
+		if err != nil {
+			return nil, newUpstreamModelSyncConfigError("Failed to resolve OpenAI account credentials", err)
+		}
 	}
 	if !credentialAccount.IsOpenAIOAuth() {
 		return nil, newUpstreamModelSyncUnsupportedError(
@@ -1579,18 +1573,28 @@ type upstreamModelCapabilityEntry struct {
 	SupportedReasoningLevels []json.RawMessage          `json:"supported_reasoning_levels"`
 	ReasoningOptions         []modelsDevReasoningOption `json:"reasoning_options"`
 	InputModalities          []string                   `json:"input_modalities"`
-	Modalities               modelsDevModalities        `json:"modalities"`
-	ContextWindow            int64                      `json:"context_window"`
-	MaxContextWindow         int64                      `json:"max_context_window"`
-	MaxInputTokens           int64                      `json:"max_input_tokens"`
-	MaxOutputTokens          int64                      `json:"max_output_tokens"`
-	Limit                    modelsDevLimit             `json:"limit"`
-	DisplayNameCamel         string                     `json:"displayName"`
-	SupportsImages           *bool                      `json:"supportsImages"`
-	SupportsThinking         *bool                      `json:"supportsThinking"`
-	ThinkingBudget           *int64                     `json:"thinkingBudget"`
-	MaxTokens                int64                      `json:"maxTokens"`
-	MaxOutputTokensCamel     int64                      `json:"maxOutputTokens"`
+	OutputModalities         []string                   `json:"output_modalities"`
+	ServiceKinds             []string                   `json:"service_kinds"`
+	DeclaredEndpoints        []string                   `json:"declared_endpoints"`
+	SupportedEndpoints       []string                   `json:"supported_endpoints"`
+	Endpoints                []string                   `json:"endpoints"`
+	ClassificationSource     string                     `json:"classification_source"`
+	Architecture             struct {
+		Input  []string `json:"input_modalities"`
+		Output []string `json:"output_modalities"`
+	} `json:"architecture"`
+	Modalities           modelsDevModalities `json:"modalities"`
+	ContextWindow        int64               `json:"context_window"`
+	MaxContextWindow     int64               `json:"max_context_window"`
+	MaxInputTokens       int64               `json:"max_input_tokens"`
+	MaxOutputTokens      int64               `json:"max_output_tokens"`
+	Limit                modelsDevLimit      `json:"limit"`
+	DisplayNameCamel     string              `json:"displayName"`
+	SupportsImages       *bool               `json:"supportsImages"`
+	SupportsThinking     *bool               `json:"supportsThinking"`
+	ThinkingBudget       *int64              `json:"thinkingBudget"`
+	MaxTokens            int64               `json:"maxTokens"`
+	MaxOutputTokensCamel int64               `json:"maxOutputTokens"`
 }
 
 func extractUpstreamModelIDs(body []byte) ([]string, error) {
@@ -1637,6 +1641,12 @@ func extractUpstreamModelCatalog(body []byte, grok bool) ([]string, map[string]U
 }
 
 func extractUpstreamModelRawEntries(body []byte) ([]json.RawMessage, error) {
+	var envelope map[string]json.RawMessage
+	if json.Unmarshal(body, &envelope) == nil && envelope != nil {
+		if raw, exists := envelope["error"]; exists && string(raw) != "null" {
+			return nil, fmt.Errorf("upstream model catalog contains an error")
+		}
+	}
 	var response struct {
 		Data   []json.RawMessage `json:"data"`
 		Models json.RawMessage   `json:"models"`
@@ -1673,6 +1683,11 @@ func extractUpstreamModelRawEntries(body []byte) ([]json.RawMessage, error) {
 		return nil, fmt.Errorf("parse upstream model catalog: %w", err)
 	}
 	return entries, nil
+}
+
+func validEmptyUpstreamCatalog(body []byte) bool {
+	entries, err := extractUpstreamModelRawEntries(body)
+	return err == nil && entries != nil && len(entries) == 0
 }
 
 func upstreamMetadataFromCapabilityEntry(modelID string, entry upstreamModelCapabilityEntry) UpstreamModelMetadata {
@@ -1752,7 +1767,25 @@ func upstreamMetadataFromCapabilityEntry(modelID string, entry upstreamModelCapa
 	if displayName == "" && strings.TrimSpace(entry.Name) != "" && strings.TrimSpace(entry.Name) != modelID {
 		displayName = strings.TrimSpace(entry.Name)
 	}
-	return UpstreamModelMetadata{
+	outputModalities := entry.OutputModalities
+	if len(outputModalities) == 0 {
+		outputModalities = entry.Modalities.Output
+	}
+	if len(outputModalities) == 0 {
+		outputModalities = entry.Architecture.Output
+	}
+	if len(modalities) == 0 {
+		modalities = entry.Architecture.Input
+	}
+	declaredEndpoints := entry.DeclaredEndpoints
+	if declaredEndpoints == nil {
+		declaredEndpoints = entry.Endpoints
+	}
+	supportedEndpoints := entry.SupportedEndpoints
+	if supportedEndpoints == nil && entry.DeclaredEndpoints == nil && entry.Endpoints != nil {
+		supportedEndpoints = entry.Endpoints
+	}
+	metadata := UpstreamModelMetadata{
 		ID:                       modelID,
 		DisplayName:              displayName,
 		Description:              strings.TrimSpace(entry.Description),
@@ -1761,12 +1794,22 @@ func upstreamMetadataFromCapabilityEntry(modelID string, entry upstreamModelCapa
 		Reasoning:                reasoning,
 		DefaultReasoningLevel:    defaultReasoningLevel,
 		SupportedReasoningLevels: levels,
-		InputModalities:          normalizeCodexInputModalities(modalities),
+		InputModalities:          normalizeModelServiceStrings(modalities),
+		OutputModalities:         normalizeModelServiceStrings(outputModalities),
+		ServiceKinds:             normalizeModelServiceKinds(entry.ServiceKinds),
+		DeclaredEndpoints:        declaredEndpoints,
+		SupportedEndpoints:       supportedEndpoints,
+		ClassificationSource:     strings.TrimSpace(entry.ClassificationSource),
 		ContextWindow:            contextWindow,
 		MaxContextWindow:         entry.MaxContextWindow,
 		MaxInputTokens:           entry.MaxInputTokens,
 		MaxOutputTokens:          maxOutputTokens,
 	}
+	metadata.ServiceKinds = ModelServiceKinds(metadata)
+	if metadata.ClassificationSource == "" && (metadata.SupportedEndpoints != nil || metadata.DeclaredEndpoints != nil || len(metadata.OutputModalities) > 0 || len(entry.ServiceKinds) > 0) {
+		metadata.ClassificationSource = "upstream"
+	}
+	return metadata
 }
 
 func reasoningLevelsFromRawEntries(entries []json.RawMessage) []string {

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -130,7 +131,8 @@ func validateGrokCatalogObservation(observation GrokCatalogObservation) error {
 		return errGrokCatalogInvalidObservation
 	}
 	if observation.Attempt.Status == grokCatalogStatusSuccess {
-		if observation.Attempt.Scope == nil || !grokCatalogHasModelID(observation.Models) {
+		if observation.Attempt.Scope == nil || observation.Models == nil ||
+			(len(observation.Models) > 0 && !grokCatalogHasModelID(observation.Models)) {
 			return errGrokCatalogInvalidObservation
 		}
 	}
@@ -169,7 +171,7 @@ func shouldReplaceGrokCatalogSuccess(current *GrokObservedModelsSnapshot, starte
 }
 
 func applyGrokCatalogSuccess(dst *GrokObservedModelsSnapshot, observation GrokCatalogObservation) {
-	dst.Models = append([]string(nil), observation.Models...)
+	dst.Models = slices.Clone(observation.Models)
 	dst.FetchedAt = observation.Attempt.FinishedAt
 	dst.SuccessStartedAt = observation.Attempt.StartedAt
 	dst.Scope = cloneGrokCatalogScope(observation.Attempt.Scope)
@@ -181,7 +183,7 @@ func cloneGrokObservedSnapshot(src *GrokObservedModelsSnapshot) *GrokObservedMod
 	}
 	dst := *src
 	if src.Models != nil {
-		dst.Models = append([]string(nil), src.Models...)
+		dst.Models = slices.Clone(src.Models)
 	}
 	dst.Scope = cloneGrokCatalogScope(src.Scope)
 	dst.LastAttempt = cloneGrokCatalogAttempt(src.LastAttempt)

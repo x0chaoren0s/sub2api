@@ -4,6 +4,7 @@ export interface UpstreamModelMetadataSnapshot {
   source?: string
   synced_at?: string
   models?: Record<string, UpstreamModelMetadata>
+  catalog_model_ids?: string[]
 }
 
 export interface AccountModelCapabilityRow {
@@ -16,6 +17,13 @@ export interface AccountModelCapabilityRow {
   defaultReasoningLevel?: string
   reasoningLevels: string[]
   inputModalities: string[]
+  outputModalities: string[]
+  serviceKinds: string[]
+  declaredEndpoints?: string[]
+  supportedEndpoints?: string[]
+  classificationSource?: string
+  integrationStatus: 'integrated' | 'discovered_only' | 'unverified'
+  blockingReason?: string
   contextWindow?: number
   maxContextWindow?: number
   maxInputTokens?: number
@@ -53,8 +61,10 @@ export function parseUpstreamModelMetadataSnapshot(extra: unknown): UpstreamMode
   const raw = record?.upstream_model_metadata
   const snapshot = asRecord(raw)
   if (!snapshot) return null
-  const modelsRaw = asRecord(snapshot.models)
-  if (!modelsRaw) return null
+  const catalogModelIDs = Array.isArray(snapshot.catalog_model_ids)
+    ? asStringList(snapshot.catalog_model_ids)
+    : undefined
+  const modelsRaw = asRecord(snapshot.models) ?? {}
 
   const models: Record<string, UpstreamModelMetadata> = {}
   for (const [id, entry] of Object.entries(modelsRaw)) {
@@ -70,17 +80,23 @@ export function parseUpstreamModelMetadataSnapshot(extra: unknown): UpstreamMode
       default_reasoning_level: asString(model.default_reasoning_level),
       supported_reasoning_levels: asStringList(model.supported_reasoning_levels),
       input_modalities: asStringList(model.input_modalities),
+      output_modalities: asStringList(model.output_modalities),
+      service_kinds: asStringList(model.service_kinds),
+      declared_endpoints: Array.isArray(model.declared_endpoints) ? asStringList(model.declared_endpoints) : undefined,
+      supported_endpoints: Array.isArray(model.supported_endpoints) ? asStringList(model.supported_endpoints) : undefined,
+      classification_source: asString(model.classification_source),
       context_window: asNumber(model.context_window),
       max_context_window: asNumber(model.max_context_window),
       max_input_tokens: asNumber(model.max_input_tokens),
       max_output_tokens: asNumber(model.max_output_tokens),
     }
   }
-  if (Object.keys(models).length === 0) return null
+  if (Object.keys(models).length === 0 && catalogModelIDs === undefined) return null
   return {
     source: asString(snapshot.source),
     synced_at: asString(snapshot.synced_at),
     models,
+    catalog_model_ids: catalogModelIDs,
   }
 }
 
@@ -110,6 +126,9 @@ function rowFromMetadata(
         metadata.reasoning !== undefined ||
         (metadata.supported_reasoning_levels?.length ?? 0) > 0 ||
         (metadata.input_modalities?.length ?? 0) > 0 ||
+        (metadata.output_modalities?.length ?? 0) > 0 ||
+        (metadata.service_kinds?.length ?? 0) > 0 ||
+        metadata.supported_endpoints !== undefined ||
         (metadata.context_window ?? 0) > 0 ||
         (metadata.max_context_window ?? 0) > 0 ||
         (metadata.max_input_tokens ?? 0) > 0 ||
@@ -126,6 +145,14 @@ function rowFromMetadata(
     defaultReasoningLevel: metadata?.default_reasoning_level,
     reasoningLevels: metadata?.supported_reasoning_levels ?? [],
     inputModalities: metadata?.input_modalities ?? [],
+    outputModalities: metadata?.output_modalities ?? [],
+    serviceKinds: metadata?.service_kinds?.length ? metadata.service_kinds : ['unknown'],
+    declaredEndpoints: metadata?.declared_endpoints,
+    supportedEndpoints: metadata?.supported_endpoints,
+    classificationSource: metadata?.classification_source,
+    integrationStatus: metadata?.supported_endpoints === undefined
+      ? 'unverified'
+      : metadata.supported_endpoints.length > 0 ? 'integrated' : 'discovered_only',
     contextWindow: metadata?.context_window,
     maxContextWindow: metadata?.max_context_window,
     maxInputTokens: metadata?.max_input_tokens,
@@ -160,9 +187,11 @@ export function buildAccountModelCapabilityRows(account: {
   const mapping = parseModelMapping(account.credentials)
   const snapshot = parseUpstreamModelMetadataSnapshot(account.extra)
   const models = snapshot?.models
+  const catalog = snapshot?.catalog_model_ids === undefined ? undefined : new Set(snapshot.catalog_model_ids)
   const rows = new Map<string, AccountModelCapabilityRow>()
 
   for (const [publicId, upstreamId] of Object.entries(mapping)) {
+    if (catalog && !catalog.has(upstreamId)) continue
     rows.set(
       publicId,
       rowFromMetadata(publicId, lookupMetadata(models, upstreamId, publicId), upstreamId)
@@ -171,11 +200,17 @@ export function buildAccountModelCapabilityRows(account: {
 
   if (models) {
     for (const [modelId, metadata] of Object.entries(models)) {
+      if (catalog && !catalog.has(modelId)) continue
       if (rows.has(modelId)) continue
       const alreadyCovered = [...rows.values()].some((row) => row.upstreamId === modelId)
       if (alreadyCovered) continue
       rows.set(modelId, rowFromMetadata(modelId, metadata))
     }
+  }
+
+  for (const modelId of catalog ?? []) {
+    if (rows.has(modelId) || [...rows.values()].some(row => row.upstreamId === modelId)) continue
+    rows.set(modelId, rowFromMetadata(modelId, models?.[modelId]))
   }
 
   return [...rows.values()].sort((a, b) => a.id.localeCompare(b.id))

@@ -271,6 +271,24 @@ func (r *grokDiagCatalogRepo) UpdateExtra(context.Context, int64, map[string]any
 	return nil
 }
 
+func (r *grokDiagCatalogRepo) PersistUpstreamModelCatalog(_ context.Context, expected *service.Account, snapshot service.UpstreamModelMetadataSnapshot, models []string, scheduling bool) (*service.Account, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.account == nil || r.account.ID != expected.ID {
+		return nil, service.ErrAccountNotFound
+	}
+	merged, mapping := service.MergeUpstreamModelCatalogSnapshot(r.account, snapshot, models, scheduling)
+	r.account.SetUpstreamModelMetadataSnapshot(merged)
+	if mapping != nil {
+		raw := make(map[string]any, len(mapping))
+		for key, value := range mapping {
+			raw[key] = value
+		}
+		r.account.Credentials["model_mapping"] = raw
+	}
+	return cloneGrokDiagAccount(r.account), nil
+}
+
 func (r *grokDiagCatalogRepo) UpdateCredentials(_ context.Context, id int64, credentials map[string]any) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()

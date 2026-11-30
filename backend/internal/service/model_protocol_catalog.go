@@ -58,6 +58,21 @@ type modelProtocolCatalog struct {
 // upstreamModelProtocols 是全进程共享的模型协议目录。
 var upstreamModelProtocols modelProtocolCatalog
 
+// A successful manual sync supersedes every cached address for this account.
+func invalidateUpstreamModelProtocolCatalog(account *Account) {
+	if account == nil {
+		return
+	}
+	suffix := fmt.Sprintf("#account=%d", account.ID)
+	upstreamModelProtocols.mu.Lock()
+	defer upstreamModelProtocols.mu.Unlock()
+	for key := range upstreamModelProtocols.entries {
+		if strings.HasSuffix(key, suffix) {
+			delete(upstreamModelProtocols.entries, key)
+		}
+	}
+}
+
 func (c *modelProtocolCatalog) entryLocked(key string) *modelProtocolCatalogEntry {
 	if c.entries == nil {
 		c.entries = make(map[string]*modelProtocolCatalogEntry)

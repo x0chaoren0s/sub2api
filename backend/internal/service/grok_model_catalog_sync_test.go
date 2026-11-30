@@ -23,7 +23,6 @@ const (
 	grokCatalogSyncSecretRefresh = "oauth-refresh-token"
 	grokCatalogFallbackWarning   = "The upstream model list was unavailable; configured IDs were used only for capability enrichment."
 	grokCatalogSaveFailure       = "Failed to save upstream model catalog"
-	grokCatalogMetadataFailure   = "Failed to save upstream model metadata"
 )
 
 func TestGrokCatalogSyncSavesIDOnlyModelsWhenMetadataRegistryFails(t *testing.T) {
@@ -45,8 +44,8 @@ func TestGrokCatalogSyncSavesIDOnlyModelsWhenMetadataRegistryFails(t *testing.T)
 	require.Equal(t, "upstream", catalog.DiscoverySource)
 	require.Equal(t, []string{"grok-4.7"}, catalog.Models)
 	require.Contains(t, catalog.Warnings, UpstreamModelSyncWarning{
-		Code:    UpstreamModelMetadataIncompleteCode,
-		Message: "Model IDs were synced, but capability metadata is incomplete.",
+		Code:    UpstreamModelMetadataPartialCode,
+		Message: "The model catalog was saved; some chat capability fields remain undeclared.",
 	})
 	require.Equal(t, []string{"grok-4.7"}, parseGrokObservedModels(account.Extra).Models)
 	require.Equal(t, "keep", account.Extra["note"])
@@ -67,7 +66,8 @@ func TestGrokCatalogSyncSavesIDOnlyModelsWhenMetadataRegistryFails(t *testing.T)
 	require.NoError(t, err)
 	require.Equal(t, scope.Fingerprint, snap.Scope.Fingerprint)
 	require.Equal(t, 1, repo.casCalls)
-	require.Zero(t, repo.updateExtraCalls)
+	require.Equal(t, 1, repo.updateExtraCalls, "ID-only entries must also be saved in the shared model snapshot")
+	require.Equal(t, "grok-4.7", stored.GetUpstreamModelMetadataSnapshot().Models["grok-4.7"].ID)
 	require.Len(t, upstream.modelsRequests(), 1)
 	require.Len(t, upstream.registryRequests(), 1)
 	storedJSON := grokCatalogJSON(t, stored.Extra)
@@ -149,7 +149,7 @@ func TestGrokCatalogSyncHTTPErrorSurvivesObservationSaveFailure(t *testing.T) {
 	require.Equal(t, previous.FetchedAt, snap.FetchedAt)
 }
 
-func TestGrokCatalogSyncKeepsSuccessOnEmptyMalformedAndOversize(t *testing.T) {
+func TestGrokCatalogSyncKeepsSuccessOnMalformedAndOversize(t *testing.T) {
 	tests := []struct {
 		name    string
 		body    string
@@ -157,12 +157,6 @@ func TestGrokCatalogSyncKeepsSuccessOnEmptyMalformedAndOversize(t *testing.T) {
 		message string
 		code    string
 	}{
-		{
-			name:    "empty",
-			body:    `{"data":[]}`,
-			message: "Upstream returned no supported models",
-			code:    "empty_catalog",
-		},
 		{
 			name:    "malformed",
 			body:    `not-json`,
@@ -172,7 +166,7 @@ func TestGrokCatalogSyncKeepsSuccessOnEmptyMalformedAndOversize(t *testing.T) {
 		{
 			name:    "error envelope",
 			body:    `{"error":{"message":"hidden-upstream-body"}}`,
-			message: "Upstream model list response was not valid JSON",
+			message: "Upstream model catalog returned a business error",
 			code:    "invalid_response",
 		},
 		{
@@ -224,8 +218,9 @@ func TestGrokCatalogSyncReportsCatalogSaveFailureAsInternal(t *testing.T) {
 	require.Equal(t, []string{"grok-old"}, snap.Models)
 }
 
-func TestGrokCatalogSyncReportsMetadataSaveFailureWithoutRollback(t *testing.T) {
+func TestGrokCatalogSyncMetadataSaveFailurePreservesPreviousCatalog(t *testing.T) {
 	account := grokCatalogAccountWithSuccess([]string{"grok-old"}, time.Now().Add(-time.Hour).UTC())
+	previous := parseGrokObservedModels(account.Extra)
 	repo := &upstreamModelMetadataRepoStub{
 		account: account,
 		err:     errors.New("metadata database unavailable"),
@@ -236,13 +231,40 @@ func TestGrokCatalogSyncReportsMetadataSaveFailureWithoutRollback(t *testing.T) 
 
 	catalog, err := svc.SyncUpstreamModelCatalog(context.Background(), account)
 	require.Nil(t, catalog)
-	require.Equal(t, grokCatalogMetadataFailure, syncSafeMessage(t, err))
+	require.Equal(t, grokCatalogSaveFailure, syncSafeMessage(t, err))
 	require.Equal(t, UpstreamModelSyncErrorInternal, syncKind(t, err))
 	snap := parseGrokObservedModels(account.Extra)
-	require.Equal(t, []string{"grok-4.7"}, snap.Models)
-	require.Equal(t, grokCatalogStatusSuccess, snap.LastAttempt.Status)
+	requireGrokSuccessPreserved(t, previous, snap)
+	require.Equal(t, previous.LastAttempt, snap.LastAttempt)
 	require.NotEqual(t, "metadata database unavailable", syncSafeMessage(t, err))
-	require.Greater(t, repo.casCalls, 0)
+	require.Zero(t, repo.casCalls, "success must be persisted together with the model snapshot")
+}
+
+func TestGrokCatalogSyncAuthoritativeEmptyRetiresModelsAtomically(t *testing.T) {
+	account := grokCatalogAccountWithSuccess([]string{"grok-old"}, time.Now().Add(-time.Hour).UTC())
+	account.Credentials["model_mapping"] = map[string]any{"alias": "grok-old"}
+	repo := &upstreamModelMetadataRepoStub{account: account}
+	upstream := newGrokCatalogUpstream(http.StatusOK, `{"data":[]}`, http.StatusOK, `{}`)
+	svc := grokCatalogSyncService(repo, upstream)
+
+	catalog, err := svc.SyncUpstreamModelCatalogForScheduling(context.Background(), account)
+
+	require.NoError(t, err)
+	require.NotNil(t, catalog.Models)
+	require.Empty(t, catalog.Models)
+	snapshot := account.GetUpstreamModelMetadataSnapshot()
+	require.NotNil(t, snapshot)
+	require.NotNil(t, snapshot.CatalogModelIDs)
+	require.Empty(t, snapshot.CatalogModelIDs)
+	require.Empty(t, stringMappingFromRaw(account.Credentials["model_mapping"]))
+	require.False(t, account.IsModelSupported("grok-old"))
+	observed := parseGrokObservedModels(account.Extra)
+	require.NotNil(t, observed)
+	require.NotNil(t, observed.Models, "an authoritative empty catalog must remain an explicit array")
+	require.Empty(t, observed.Models)
+	require.Equal(t, grokCatalogStatusSuccess, observed.LastAttempt.Status)
+	require.Zero(t, repo.casCalls)
+	require.Empty(t, upstream.registryRequests())
 }
 
 func TestGrokCatalogSyncPreviewAndPureReadDoNotPersist(t *testing.T) {

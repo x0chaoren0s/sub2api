@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -230,7 +231,7 @@ func buildGrokCatalogObservation(account *Account, req *http.Request, started ti
 	}
 	if cause == nil {
 		attempt.Status = grokCatalogStatusSuccess
-		return GrokCatalogObservation{Models: append([]string(nil), models...), Attempt: attempt}
+		return GrokCatalogObservation{Models: slices.Clone(models), Attempt: attempt}
 	}
 	attempt.Status = grokCatalogStatusFailed
 	attempt.ErrorCode = grokCatalogErrorCode(cause)
@@ -275,7 +276,7 @@ func grokCatalogErrorCode(err error) string {
 		return "too_large"
 	case strings.Contains(syncErr.Message, "no supported models"):
 		return "empty_catalog"
-	case strings.Contains(syncErr.Message, "not valid JSON"):
+	case strings.Contains(syncErr.Message, "not valid JSON"), strings.Contains(syncErr.Message, "business error"):
 		return "invalid_response"
 	case syncErr.StatusCode != 0:
 		return "http_error"
