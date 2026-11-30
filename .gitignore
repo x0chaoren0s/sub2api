@@ -105,6 +105,8 @@ backend/internal/web/dist/*
 
 # 后端运行时缓存数据
 backend/data/
+/data/model_pricing.json
+/data/model_pricing.sha256
 
 # ===================
 # 本地配置文件（包含敏感信息）
@@ -144,6 +146,7 @@ docs/*
 !docs/OPENAI_IMAGES_CODEX.md
 !docs/BATCH_IMAGE_MVP.md
 !docs/COMPOSITE_GROUPS.md
+!docs/MODEL_SERVICES.md
 !docs/PLUGIN_DEVELOPMENT.md
 !docs/channel-monitor-v2-safe-defaults.md
 !docs/codex-credits.md
