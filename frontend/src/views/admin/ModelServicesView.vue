@@ -31,10 +31,16 @@
           {{ t('admin.modelServices.search') }}
           <input v-model="search" name="search" class="input mt-1 w-full" maxlength="512" :placeholder="t('admin.modelServices.searchPlaceholder')" />
         </label>
-        <label class="w-36 text-xs font-medium text-gray-600 dark:text-gray-300">
-          {{ t('admin.modelServices.accountID') }}
-          <input v-model="accountID" name="account_id" type="number" min="1" class="input mt-1 w-full" />
-        </label>
+        <div class="w-64 text-xs font-medium text-gray-600 dark:text-gray-300">
+          <label for="model-services-account">{{ t('admin.modelServices.account') }}</label>
+          <Select
+            id="model-services-account" :model-value="accountID" class="mt-1"
+            @update:model-value="accountID = String($event ?? '')"
+            :options="accountOptions" :searchable="true" remote :loading="accountsLoading"
+            :aria-label="t('admin.modelServices.account')" :search-placeholder="t('admin.modelServices.accountSearch')"
+            @search="loadAccounts"
+          />
+        </div>
         <label class="w-44 text-xs font-medium text-gray-600 dark:text-gray-300">
           {{ t('admin.modelServices.group') }}
           <select v-model="groupID" name="group_id" class="input mt-1 w-full">
@@ -159,6 +165,7 @@ import type { ModelServiceIntegrationStatus, ModelServiceRow } from '@/api/admin
 import AppLayout from '@/components/layout/AppLayout.vue'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import Pagination from '@/components/common/Pagination.vue'
+import Select from '@/components/common/Select.vue'
 import EditAccountModal from '@/components/account/EditAccountModal.vue'
 import { MODEL_SERVICE_KINDS } from '@/constants/modelServices'
 import { useAppStore } from '@/stores/app'
@@ -177,6 +184,10 @@ const loading = ref(false)
 const error = ref('')
 const search = ref('')
 const accountID = ref('')
+const accounts = ref<Array<{ id: number; name: string }>>([])
+const selectedAccount = ref<{ id: number; name: string } | null>(null)
+const accountsLoading = ref(false)
+let accountRequestID = 0
 const groupID = ref('')
 const status = ref<ModelServiceIntegrationStatus | ''>('')
 const page = ref(1)
@@ -188,6 +199,31 @@ const showEdit = ref(false)
 const editTarget = ref<Account | null>(null)
 let requestID = 0
 const activeKind = computed(() => typeof route.params.kind === 'string' ? route.params.kind : '')
+const accountOptions = computed(() => {
+  const items = [...accounts.value]
+  if (selectedAccount.value && !items.some(account => account.id === selectedAccount.value!.id)) items.unshift(selectedAccount.value)
+  return [
+    { value: '', label: t('admin.modelServices.allAccounts') },
+    ...items.map(account => ({ value: String(account.id), label: `${account.name} (#${account.id})` }))
+  ]
+})
+watch(accountID, value => {
+  selectedAccount.value = accounts.value.find(account => String(account.id) === value) ?? (value ? selectedAccount.value : null)
+})
+
+async function loadAccounts(query = '') {
+  const id = ++accountRequestID
+  accountsLoading.value = true
+  try {
+    const result = await adminAPI.accounts.list(1, 50, { lite: 'true', search: query.trim() || undefined })
+    if (id === accountRequestID) accounts.value = result.items.map(account => ({ id: account.id, name: account.name }))
+  } catch (err) {
+    if (id === accountRequestID) appStore.showError(extractApiErrorMessage(err, t('admin.modelServices.loadAccountsFailed')))
+  } finally {
+    if (id === accountRequestID) accountsLoading.value = false
+  }
+}
+
 const kindLabel = (kind: string) => {
   const key = `admin.modelServices.kinds.${kind}`
   return te(key) ? t(key) : kind
@@ -305,6 +341,7 @@ function accountUpdated() {
 }
 watch(activeKind, () => { applyFilters() }, { immediate: true })
 onMounted(async () => {
+  void loadAccounts()
   try {
     groups.value = await adminAPI.groups.getAllIncludingInactive()
   } catch (err) {
