@@ -22,6 +22,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -194,6 +195,34 @@ func (s *AccountTestService) FetchOpenAIAccountModels(ctx context.Context, accou
 	projectedBody, err := projectAccountModelsBody(response.Body, account, nil, false)
 	if err != nil {
 		return nil, fmt.Errorf("project OpenAI account models: %w", err)
+	}
+	envelope, entries, err := modelCatalogEntries(projectedBody, "data")
+	if err != nil {
+		return nil, fmt.Errorf("decode OpenAI account models: %w", err)
+	}
+	testable := make([]json.RawMessage, 0, len(entries))
+	for _, raw := range entries {
+		var model struct {
+			ID string `json:"id"`
+		}
+		_ = json.Unmarshal(raw, &model)
+		target := model.ID
+		if account != nil && !account.IsOpenAIPassthroughEnabled() {
+			target = account.GetMappedModel(model.ID)
+		}
+		metadata := catalogEntryMetadata(model.ID, raw)
+		if stored, ok := account.GetUpstreamModelMetadata(target); ok {
+			metadata, _ = mergeUpstreamModelMetadata(metadata, stored)
+		}
+		if catalogEntryIsChat(account, model.ID, raw) || catalogEntrySupportsEndpoint(account, model.ID, raw, "/v1/images/generations") &&
+			(isOpenAIImageModel(target) || slices.Contains(ModelServiceKinds(metadata), "images")) {
+			testable = append(testable, raw)
+		}
+	}
+	envelope["data"], _ = json.Marshal(testable)
+	projectedBody, err = json.Marshal(envelope)
+	if err != nil {
+		return nil, fmt.Errorf("encode OpenAI account models: %w", err)
 	}
 	var payload struct {
 		Data []openai.Model `json:"data"`
@@ -821,6 +850,15 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 	// /responses wire and does NOT apply the legacy compact-only mapping
 	// (post-#5641 semantics: compact_model_mapping is /responses/compact-only).
 	testModelID = account.GetMappedModel(testModelID)
+	endpoint := "/v1/responses"
+	if isOpenAIImageModel(testModelID) {
+		endpoint = "/v1/images/generations"
+	}
+	evidence := *account
+	evidence.Credentials = map[string]any{"model_mapping": map[string]any{testModelID: testModelID}}
+	if !ModelSupportsEndpoint(&evidence, testModelID, endpoint) {
+		return s.sendErrorAndEnd(c, "model does not support requested test endpoint")
+	}
 	if mode == AccountTestModeCompact {
 		return s.testOpenAICompactConnection(c, account, testModelID)
 	}

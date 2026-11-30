@@ -70,7 +70,16 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 	if account.IsOpenCodeGo() && IsOpenCodeUnsupportedModel(routingModel) {
 		return nil, writeOpenCodeUnsupportedModelError(c, true, routingModel)
 	}
-	switch s.resolveUpstreamProtocolFor(ctx, account, APIProtocolAnthropic, routingModel) {
+	upstreamProtocol := s.resolveUpstreamProtocolFor(ctx, account, APIProtocolAnthropic, routingModel)
+	admissionModel := strings.TrimSpace(gjson.GetBytes(body, "model").String())
+	if upstreamProtocol != APIProtocolAnthropic {
+		admissionModel = NormalizeOpenAICompatRequestedModel(admissionModel)
+	}
+	admissionModel = normalizeOpenAIModelForUpstream(account, resolveOpenAIForwardModel(account, admissionModel, defaultMappedModel))
+	if err := requireOpenAIForwardModelEndpoint(c, account, admissionModel, true, "/v1/messages"); err != nil {
+		return nil, err
+	}
+	switch upstreamProtocol {
 	case APIProtocolAnthropic:
 		// 上游为供应商原生 Anthropic 端点：/v1/messages 零转换直通（仅模型名映射 +
 		// 少量 body 清洗），完整保留 thinking / tool_use / cache 语义。

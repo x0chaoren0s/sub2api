@@ -784,7 +784,7 @@ func TestOpenAIGatewayService_SelectAccountWithScheduler_ResponsesCapabilityExcl
 	t.Run("生图意图仅选中支持 responses 的账号", func(t *testing.T) {
 		svc := newSvc([]Account{supported, unsupported})
 		selection, _, err := svc.SelectAccountWithSchedulerForCapability(
-			ctx, &groupID, "", "", "gpt-image-2", nil,
+			WithOpenAIImageGenerationIntent(ctx), &groupID, "", "", "gpt-image-2", nil,
 			OpenAIUpstreamTransportAny, OpenAIEndpointCapabilityResponses,
 			false, false, false,
 		)
@@ -797,7 +797,7 @@ func TestOpenAIGatewayService_SelectAccountWithScheduler_ResponsesCapabilityExcl
 	t.Run("仅有不支持 responses 的账号时生图意图无可用账号", func(t *testing.T) {
 		svc := newSvc([]Account{unsupported})
 		selection, _, err := svc.SelectAccountWithSchedulerForCapability(
-			ctx, &groupID, "", "", "gpt-image-2", nil,
+			WithOpenAIImageGenerationIntent(ctx), &groupID, "", "", "gpt-image-2", nil,
 			OpenAIUpstreamTransportAny, OpenAIEndpointCapabilityResponses,
 			false, false, false,
 		)

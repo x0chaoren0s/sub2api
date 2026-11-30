@@ -40,6 +40,9 @@ func (s *OpenAIGatewayService) ForwardAlphaSearch(ctx context.Context, c *gin.Co
 	}
 
 	upstreamModel := normalizeOpenAIModelForUpstream(account, account.GetMappedModel(requestedModel))
+	if err := requireOpenAIForwardModelEndpoint(c, account, upstreamModel, false, "/v1/alpha/search"); err != nil {
+		return nil, err
+	}
 	if upstreamModel != "" && upstreamModel != requestedModel {
 		body = ReplaceModelInBody(body, upstreamModel)
 	}

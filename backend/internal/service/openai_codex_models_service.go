@@ -218,7 +218,12 @@ func (s *OpenAIGatewayService) MergeGroupConfiguredCodexModels(
 		return fmt.Errorf("filter retired Codex models: %w", err)
 	}
 	body = filtered
-	if changed || retired {
+	filtered, serviceFiltered, err := filterModelServiceCatalogBody(body, accounts, true)
+	if err != nil {
+		return fmt.Errorf("filter non-chat Codex models: %w", err)
+	}
+	body = filtered
+	if changed || retired || serviceFiltered {
 		manifest.Body = body
 		manifest.ETag = codexModelsManifestBodyETag(body)
 	}
@@ -935,6 +940,25 @@ func buildCodexModelsManifestForAccounts(
 	compositeRoutes []CompositeModelRoute,
 	compositeRoutesAvailable bool,
 ) ([]byte, error) {
+	if len(accounts) > 0 {
+		filtered := make([]string, 0, len(modelIDs))
+		for _, model := range modelIDs {
+			target := model
+			platform := effectivePlatform
+			for i := range accounts {
+				account := &accounts[i]
+				if platform != PlatformComposite && account.Platform != platform &&
+					!(mixedListingAccountAllowed(platform, account) && mixedListingModelAllowed(platform, model)) {
+					continue
+				}
+				if catalogEntryIsChat(account, target, nil) {
+					filtered = append(filtered, model)
+					break
+				}
+			}
+		}
+		modelIDs = filtered
+	}
 	if effectivePlatform == PlatformOpenAI {
 		modelIDs = filterRetiredOpenAIModelIDs(accounts, modelIDs)
 	} else if effectivePlatform == PlatformComposite {
@@ -1684,6 +1708,7 @@ type openAIModelsRequest struct {
 	credentialAccountID int64
 	credentialAccount   *Account
 	accountConcurrency  int
+	catalogVersion      string
 	useAPIKeyUpstream   bool
 	// Cached bodies have already been converted to their requested format.
 	standardModelsList bool
@@ -1870,6 +1895,7 @@ func (s *OpenAIGatewayService) FetchCodexModelsManifest(ctx context.Context, acc
 		credentialAccountID: credAccount.ID,
 		credentialAccount:   credAccount,
 		accountConcurrency:  account.Concurrency,
+		catalogVersion:      upstreamModelCatalogVersion(account),
 		useAPIKeyUpstream:   useAPIKeyUpstream,
 	}
 	if useAPIKeyUpstream {
@@ -2256,7 +2282,7 @@ func convertOpenAIModelListToCodexManifestForAccount(body []byte, account *Accou
 		return body
 	}
 	data, ok := envelope["data"]
-	if !ok {
+	if !ok || len(bytes.TrimSpace(data)) == 0 || bytes.TrimSpace(data)[0] != '[' {
 		return body
 	}
 	var entries []map[string]json.RawMessage
@@ -2266,6 +2292,7 @@ func convertOpenAIModelListToCodexManifestForAccount(body []byte, account *Accou
 	modelIDs := make([]string, 0, len(entries))
 	modelMetadata := make(map[string]codexModelMetadataOverride, len(entries))
 	metadataModels := make(map[string]string, len(entries))
+	validIDs := 0
 	for _, entry := range entries {
 		var id string
 		if err := json.Unmarshal(entry["id"], &id); err != nil {
@@ -2273,6 +2300,11 @@ func convertOpenAIModelListToCodexManifestForAccount(body []byte, account *Accou
 		}
 		id = strings.TrimSpace(id)
 		if id == "" {
+			continue
+		}
+		validIDs++
+		raw, _ := json.Marshal(entry)
+		if !catalogEntryIsChat(account, id, raw) {
 			continue
 		}
 		modelIDs = append(modelIDs, id)
@@ -2299,7 +2331,7 @@ func convertOpenAIModelListToCodexManifestForAccount(body []byte, account *Accou
 			audioInput:            accountCodexModelSupportsAudioInput(account, capabilityModel, normalizeCodexInputModalities(modalities)),
 		}
 	}
-	if len(modelIDs) == 0 {
+	if len(entries) > 0 && validIDs == 0 {
 		return body
 	}
 	imageInputModels := make(map[string]bool, len(modelIDs))
@@ -2352,6 +2384,10 @@ func (s *OpenAIGatewayService) CompleteAPIKeyCodexModelsManifestForClient(manife
 		return err
 	}
 	body, err = adjustAPIKeyCodexModelsManifest(body, account)
+	if err != nil {
+		return err
+	}
+	body, _, err = filterModelServiceCatalogBody(body, []Account{*account}, true)
 	if err != nil {
 		return err
 	}
@@ -2664,7 +2700,7 @@ func validateCodexModelsManifestEnvelope(body []byte) error {
 
 func buildOpenAIModelsCacheKey(request openAIModelsRequest) string {
 	hasher := sha256.New()
-	_, _ = fmt.Fprintf(hasher, "%d\n%d\n%t\n%s\n%s\n", request.accountID, request.credentialAccountID, request.standardModelsList, request.proxyURL, request.url)
+	_, _ = fmt.Fprintf(hasher, "%d\n%d\n%t\n%s\n%s\n%s\n", request.accountID, request.credentialAccountID, request.standardModelsList, request.proxyURL, request.url, request.catalogVersion)
 	headerNames := make([]string, 0, len(request.headers))
 	for name := range request.headers {
 		headerNames = append(headerNames, name)
@@ -2677,6 +2713,13 @@ func buildOpenAIModelsCacheKey(request openAIModelsRequest) string {
 		}
 	}
 	return fmt.Sprintf("%x", hasher.Sum(nil))
+}
+
+func upstreamModelCatalogVersion(account *Account) string {
+	if snapshot := account.GetUpstreamModelMetadataSnapshot(); snapshot != nil {
+		return snapshot.SyncedAt
+	}
+	return ""
 }
 
 func cloneOpenAIModelsResponse(manifest *OpenAIModelsResponse) *OpenAIModelsResponse {

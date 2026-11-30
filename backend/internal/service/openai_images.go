@@ -690,6 +690,17 @@ func (s *OpenAIGatewayService) ForwardImages(
 	if parsed == nil {
 		return nil, fmt.Errorf("parsed images request is required")
 	}
+	admissionModel := strings.TrimSpace(parsed.Model)
+	if mapped := strings.TrimSpace(channelMappedModel); mapped != "" {
+		admissionModel = mapped
+	}
+	if admissionModel == "" && (account.Type == AccountTypeOAuth || account.Type == AccountTypeSetupToken) {
+		admissionModel = "gpt-image-2"
+	}
+	admissionEndpoint := firstNonEmptyString(parsed.Endpoint, "/v1/images/generations")
+	if err := requireOpenAIForwardModelEndpoint(c, account, account.GetMappedModel(admissionModel), false, admissionEndpoint); err != nil {
+		return nil, err
+	}
 	switch account.Type {
 	case AccountTypeAPIKey:
 		return s.forwardOpenAIImagesAPIKey(ctx, c, account, body, parsed, channelMappedModel)

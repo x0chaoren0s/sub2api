@@ -48,7 +48,7 @@ func (s *OpenAIGatewayService) FetchOpenAIModelsList(ctx context.Context, accoun
 		proxyURL: upstreamModelsProxyURL(account), accountID: account.ID,
 		credentialAccountID: credentialAccount.ID, credentialAccount: credentialAccount,
 		accountConcurrency: account.Concurrency, useAPIKeyUpstream: true,
-		standardModelsList: true,
+		standardModelsList: true, catalogVersion: upstreamModelCatalogVersion(account),
 	}
 	response, err := s.fetchCachedOpenAIModels(ctx, request, func(fetchCtx context.Context, etag string) (*OpenAIModelsResponse, error) {
 		response, err := s.fetchOpenAIModelsUpstream(fetchCtx, request, etag)
@@ -171,7 +171,155 @@ func projectAccountModelsBody(body []byte, account *Account, group *Group, codex
 		return nil, err
 	}
 	filtered, _, err := filterRetiredOpenAIPublicModelsBody(projected, []Account{*account}, codex)
+	if err != nil {
+		return nil, err
+	}
+	filtered, _, err = filterModelServiceCatalogBody(filtered, []Account{*account}, codex)
 	return filtered, err
+}
+
+// Returned catalogs can contain capability evidence before the first manual
+// sync. Evaluate that evidence as well as the persisted snapshot.
+func catalogEntryMetadata(model string, raw json.RawMessage) UpstreamModelMetadata {
+	var entry upstreamModelCapabilityEntry
+	if json.Unmarshal(raw, &entry) != nil {
+		return UpstreamModelMetadata{ID: model}
+	}
+	return upstreamMetadataFromCapabilityEntry(model, entry)
+}
+
+func catalogEntrySupportsEndpoint(account *Account, model string, raw json.RawMessage, endpoint string) bool {
+	if account != nil && !ModelSupportsEndpoint(account, model, endpoint) {
+		return false
+	}
+	evidence := &Account{}
+	evidence.SetUpstreamModelMetadataSnapshot(UpstreamModelMetadataSnapshot{
+		Models: map[string]UpstreamModelMetadata{model: catalogEntryMetadata(model, raw)},
+	})
+	return ModelSupportsEndpoint(evidence, model, endpoint)
+}
+
+func catalogEntryIsChat(account *Account, model string, raw json.RawMessage) bool {
+	target := model
+	if account != nil && !account.IsOpenAIPassthroughEnabled() {
+		target = account.GetMappedModel(model)
+	}
+	if isCodexDedicatedMediaModel(target) {
+		return false
+	}
+	metadata := catalogEntryMetadata(model, raw)
+	if kinds := ModelServiceKinds(metadata); len(kinds) > 0 && !slices.Contains(kinds, "chat") {
+		return false
+	}
+	if account != nil {
+		stored, _ := account.GetUpstreamModelMetadata(target)
+		if kinds := ModelServiceKinds(stored); len(kinds) > 0 && !slices.Contains(kinds, "chat") {
+			return false
+		}
+	}
+	return catalogEntrySupportsEndpoint(account, model, raw, "/v1/responses")
+}
+
+func catalogEntryIntegrated(account *Account, model string, raw json.RawMessage) bool {
+	metadata := catalogEntryMetadata(model, raw)
+	if account != nil {
+		target := model
+		if !account.IsOpenAIPassthroughEnabled() {
+			target = account.GetMappedModel(model)
+		}
+		if stored, ok := account.GetUpstreamModelMetadata(target); ok {
+			metadata, _ = mergeUpstreamModelMetadata(metadata, stored)
+		}
+	}
+	endpoints := metadata.SupportedEndpoints
+	if endpoints == nil {
+		endpoints = metadata.DeclaredEndpoints
+	}
+	if endpoints == nil {
+		kinds := ModelServiceKinds(metadata)
+		if len(kinds) == 0 {
+			return account == nil || accountCatalogAllowsModel(account, model)
+		}
+		for _, kind := range kinds {
+			switch kind {
+			case "chat":
+				endpoints = append(endpoints, "/v1/chat/completions")
+			case "embeddings":
+				endpoints = append(endpoints, "/v1/embeddings")
+			case "images":
+				endpoints = append(endpoints, "/v1/images/generations")
+			case "videos":
+				endpoints = append(endpoints, "/v1/videos")
+			}
+		}
+	}
+	for _, endpoint := range endpoints {
+		if account != nil && modelServiceEndpointIntegrated(account, endpointModelServiceKind(endpoint), normalizeModelServiceEndpoint(endpoint)) &&
+			catalogEntrySupportsEndpoint(account, model, raw, endpoint) {
+			return true
+		}
+	}
+	return false
+}
+
+func filterModelServiceCatalogBody(body []byte, accounts []Account, codex bool) ([]byte, bool, error) {
+	field, idField := "data", "id"
+	if codex {
+		field, idField = "models", "slug"
+	}
+	envelope, entries, err := modelCatalogEntries(body, field)
+	if err != nil {
+		return nil, false, err
+	}
+	filtered := make([]json.RawMessage, 0, len(entries))
+	for _, raw := range entries {
+		var fields map[string]json.RawMessage
+		var model string
+		if json.Unmarshal(raw, &fields) == nil {
+			_ = json.Unmarshal(fields[idField], &model)
+		}
+		// A source manifest can be present while group account evidence is
+		// unavailable. Do not mistake missing evidence for an authoritative empty
+		// catalog; explicit non-chat entries are still excluded from Codex.
+		if len(accounts) == 0 && codex && catalogEntryIsChat(nil, model, raw) {
+			filtered = append(filtered, raw)
+			continue
+		}
+		for i := range accounts {
+			account := &accounts[i]
+			eligible := catalogEntryIntegrated(account, model, raw)
+			if codex {
+				eligible = catalogEntryIsChat(account, model, raw)
+			}
+			if eligible {
+				filtered = append(filtered, raw)
+				break
+			}
+		}
+	}
+	if len(filtered) == len(entries) {
+		return body, false, nil
+	}
+	envelope[field], err = json.Marshal(filtered)
+	if err != nil {
+		return nil, false, err
+	}
+	encoded, err := json.Marshal(envelope)
+	return encoded, true, err
+}
+
+func filterModelServiceModelIDs(accounts []Account, models []string) []string {
+	filtered := make([]string, 0, len(models))
+	for _, model := range models {
+		for i := range accounts {
+			account := &accounts[i]
+			if account.IsModelSupported(model) && catalogEntryIntegrated(account, model, nil) {
+				filtered = append(filtered, model)
+				break
+			}
+		}
+	}
+	return filtered
 }
 
 // projectAccountModelAliases retains the source entry's metadata, never changes

@@ -481,7 +481,7 @@ func TestCodexModelsFailsOverFromUpstreamTransportError(t *testing.T) {
 
 func TestCodexModelsFailsOverFromInvalidManifestEnvelope(t *testing.T) {
 	handler, upstream, groupID := newCodexModelsFailoverTestHandler(http.StatusOK)
-	upstream.firstBody = `{"object":"list","data":[]}`
+	upstream.firstBody = `{"object":"list","data":null}`
 	recorder := performCodexModelsRequest(t, handler, groupID)
 
 	if got, want := upstream.calls(), []int64{1, 2}; !equalInt64Slices(got, want) {

@@ -2564,9 +2564,9 @@ func TestConvertOpenAIModelListToCodexManifestLeavesUnsupportedBodiesUnchanged(t
 			want: `{"models":[{"slug":"m-1"}]}`,
 		},
 		{
-			name: "empty data unchanged",
+			name: "authoritative empty data converted",
 			body: `{"object":"list","data":[]}`,
-			want: `{"object":"list","data":[]}`,
+			want: `{"models":[]}`,
 		},
 		{
 			name: "data not an array unchanged",
@@ -2649,7 +2649,7 @@ func TestFetchCodexModelsManifestRejectsInvalidEnvelope(t *testing.T) {
 		name string
 		body string
 	}{
-		{name: "OpenAI models list", body: `{"object":"list","data":[]}`},
+		{name: "OpenAI models list with invalid data", body: `{"object":"list","data":null}`},
 		{name: "invalid JSON", body: `{"models":`},
 		{name: "non-object", body: `[]`},
 		{name: "null object", body: `null`},
@@ -2696,7 +2696,7 @@ func TestValidateCodexModelsManifestEnvelopeRequiresExactModelsKey(t *testing.T)
 func TestFetchCodexModelsManifestAPIKeyDoesNotCacheInvalidEnvelope(t *testing.T) {
 	var calls atomic.Int32
 	upstream := &codexModelsHTTPUpstreamStub{do: func(_ *http.Request, _ string, _ int64, _ int) (*http.Response, error) {
-		body := `{"object":"list","data":[]}`
+		body := `{"object":"list","data":null}`
 		if calls.Add(1) > 1 {
 			body = `{"models":[{"slug":"gpt-5.6"}]}`
 		}

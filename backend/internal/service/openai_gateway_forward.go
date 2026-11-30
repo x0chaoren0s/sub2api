@@ -158,6 +158,9 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 	originalModel := reqModel
 
 	if account.Platform == PlatformGrok {
+		if err := requireOpenAIResponsesForwardModel(c, account, resolveMappedUpstreamModel(account, body, ""), body); err != nil {
+			return nil, err
+		}
 		return s.forwardGrokResponses(ctx, c, account, body, originalModel, reqStream, startTime)
 	}
 
@@ -185,7 +188,20 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 	if account.IsOpenCodeGo() && IsOpenCodeUnsupportedModel(routingModel) {
 		return nil, writeOpenCodeUnsupportedModelError(c, false, routingModel)
 	}
-	switch s.resolveUpstreamProtocolFor(ctx, account, APIProtocolResponses, routingModel) {
+	upstreamProtocol := s.resolveUpstreamProtocolFor(ctx, account, APIProtocolResponses, routingModel)
+	admissionModel := resolveMappedUpstreamModel(account, body, "")
+	if upstreamProtocol == APIProtocolResponses {
+		_, admissionModel = resolveOpenAIForwardMappedModels(account, reqModel, compactPath)
+		if compactPath {
+			if compactModel := s.resolveOpenAICompactFallbackModel(account, reqModel); compactModel != "" {
+				admissionModel = compactModel
+			}
+		}
+	}
+	if err := requireOpenAIResponsesForwardModel(c, account, admissionModel, body); err != nil {
+		return nil, err
+	}
+	switch upstreamProtocol {
 	case APIProtocolAnthropic:
 		// Responses 客户端 × Anthropic 上游：转成 Anthropic 请求走原生端点。不能落到
 		// raw-CC 分支——其 URL 构造会把 anthropic base 当 CC base 用。
@@ -1177,6 +1193,9 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			if retryBody, fallbackModel, retry := s.prepareOpenAICompactFallbackRetry(
 				c, account, requestedModel, body, resp.StatusCode, upstreamMsg, respBody, compactModelFallbackRetried,
 			); retry {
+				if err := requireOpenAIForwardModelEndpoint(c, account, fallbackModel, false, "/v1/responses"); err != nil {
+					return nil, err
+				}
 				s.appendOpenAICompactFallbackRetryOps(c, account, resp, respBody, upstreamMsg, false)
 				fromModel := strings.TrimSpace(gjson.GetBytes(body, "model").String())
 				body = retryBody
@@ -1255,6 +1274,9 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 					if retryBody, fallbackModel, retry := s.prepareOpenAICompactFallbackRetry(
 						c, account, requestedModel, body, http.StatusBadRequest, signal.message, signal.payload, compactModelFallbackRetried,
 					); retry {
+						if err := requireOpenAIForwardModelEndpoint(c, account, fallbackModel, false, "/v1/responses"); err != nil {
+							return nil, err
+						}
 						s.appendOpenAICompactFallbackRetryOps(c, account, resp, signal.payload, signal.message, false)
 						body = retryBody
 						requestView = newOpenAIRequestView(body)
@@ -1302,6 +1324,9 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 					if retryBody, fallbackModel, retry := s.prepareOpenAICompactFallbackRetry(
 						c, account, requestedModel, body, http.StatusBadRequest, signal.message, signal.payload, compactModelFallbackRetried,
 					); retry {
+						if err := requireOpenAIForwardModelEndpoint(c, account, fallbackModel, false, "/v1/responses"); err != nil {
+							return nil, err
+						}
 						s.appendOpenAICompactFallbackRetryOps(c, account, resp, signal.payload, signal.message, false)
 						body = retryBody
 						requestView = newOpenAIRequestView(body)
@@ -1369,6 +1394,37 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		stampOpenAIResponsesUpstreamEndpoint(c, forwardResult)
 		return forwardResult, nil
 	}
+}
+
+func requireOpenAIResponsesForwardModel(c *gin.Context, account *Account, target string, body []byte) error {
+	endpoints := []string{"/v1/responses"}
+	if IsImageGenerationIntentForPlatform(openAIResponsesEndpoint, target, body, account.Platform) {
+		endpoints = append(endpoints, "/v1/images/generations")
+	}
+	return requireOpenAIForwardModelEndpoint(c, account, target, false, endpoints...)
+}
+
+// The caller supplies the final mapped target. An identity mapping prevents
+// account aliases or platform defaults from mapping that target a second time.
+func requireOpenAIForwardModelEndpoint(c *gin.Context, account *Account, target string, anthropic bool, endpoints ...string) error {
+	if strings.TrimSpace(target) == "" {
+		return nil // Keep each ingress's existing required-model validation.
+	}
+	evidence := *account
+	evidence.Credentials = map[string]any{"model_mapping": map[string]any{target: target}}
+	for _, endpoint := range endpoints {
+		if ModelSupportsEndpoint(&evidence, target, endpoint) {
+			return nil
+		}
+	}
+	err := fmt.Errorf("Model %q does not support endpoint %s", target, strings.Join(endpoints, ", "))
+	MarkOpsClientBusinessLimited(c, OpsClientBusinessLimitedReasonLocalPolicyDenied)
+	if anthropic {
+		writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
+	} else {
+		writeChatCompletionsError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
+	}
+	return err
 }
 
 func shouldForwardOpenAIResponsesViaRawChatCompletions(account *Account) bool {

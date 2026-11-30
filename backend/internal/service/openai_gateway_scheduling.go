@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -443,6 +444,9 @@ func openAICompatibleAccountEligibilityFailureReasonBeforeProfit(ctx context.Con
 	if requestedModel != "" && !supportsOpenAIRequestModel(account, requestedModel, requireCompact) {
 		return "model_not_supported"
 	}
+	if !modelSupportsOpenAIRequestCapability(ctx, account, requestedModel, requireCompact, requiredCapability) {
+		return "model_endpoint_mismatch"
+	}
 	if !account.SupportsOpenAIEndpointCapability(requiredCapability) {
 		if account.IsGrok() && requiredCapability == OpenAIEndpointCapabilityGrokMediaGeneration {
 			_, reason := account.GrokMediaGenerationEligibility()
@@ -457,6 +461,50 @@ func openAICompatibleAccountEligibilityFailureReasonBeforeProfit(ctx context.Con
 		return reason
 	}
 	return ""
+}
+
+// Keep specialized endpoint admission distinct from chat protocol bridges.
+// A blank model is used for catalog/account discovery and has no model gate.
+func modelSupportsOpenAIRequestCapability(ctx context.Context, account *Account, model string, requireCompact bool, capability OpenAIEndpointCapability) bool {
+	if strings.TrimSpace(model) == "" {
+		return true
+	}
+	endpoint := "/v1/chat/completions"
+	switch capability {
+	case OpenAIEndpointCapabilityEmbeddings:
+		endpoint = "/v1/embeddings"
+	case OpenAIEndpointCapabilityAlphaSearch:
+		endpoint = "/v1/alpha/search"
+	case OpenAIEndpointCapabilityLive:
+		endpoint = "/v1/live"
+	case OpenAIEndpointCapabilityGrokMediaGeneration:
+		endpoint = "/v1/images/generations"
+		if isGrokVideoGenerationModel(model) {
+			endpoint = "/v1/videos"
+		}
+	case OpenAIEndpointCapabilityResponses:
+		endpoint = "/v1/responses"
+	}
+	if OpenAIImagesEndpointFromContext(ctx) {
+		endpoint = "/v1/images/generations"
+	}
+	target := resolveOpenAIAccountUpstreamModelForRequest(account, model, requireCompact)
+	evidence := *account
+	evidence.Credentials = map[string]any{"model_mapping": map[string]any{target: target}}
+	if endpointModelServiceKind(endpoint) == "chat" {
+		if OpenAIImageGenerationIntentFromContext(ctx) {
+			return ModelSupportsEndpoint(&evidence, target, endpoint) || ModelSupportsEndpoint(&evidence, target, "/v1/images/generations")
+		}
+		// Wire-compatible Responses endpoints may serve dedicated images. Ordinary
+		// chat requests still need a chat purpose.
+		metadata, _ := evidence.GetUpstreamModelMetadata(target)
+		kinds := ModelServiceKinds(metadata)
+		if len(kinds) > 0 && !slices.Contains(kinds, "chat") {
+			return false
+		}
+		return ModelSupportsEndpoint(&evidence, target, endpoint)
+	}
+	return ModelSupportsEndpoint(&evidence, target, endpoint)
 }
 
 type openAIQuotaAutoPauseDecision struct {
