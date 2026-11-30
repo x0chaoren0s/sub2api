@@ -81,8 +81,17 @@ func MergeUpstreamModelCatalogSnapshot(current *Account, snapshot UpstreamModelM
 	mapping := make(map[string]string, len(snapshot.CatalogModelIDs))
 	currentMapping := stringMappingFromRaw(current.Credentials["model_mapping"])
 	for source, target := range currentMapping {
-		if listed[target] {
+		nativeTarget := target
+		if current.IsOpenAIPassthroughEnabled() {
+			nativeTarget = source
+		}
+		if listed[target] || codexCatalogAllowsNativeImage(current, nativeTarget, snapshot.CatalogModelIDs) {
 			mapping[source] = target
+		}
+	}
+	if len(currentMapping) == 0 && len(snapshot.CatalogModelIDs) > 0 {
+		for _, modelID := range codexNativeImageModelIDs(current) {
+			mapping[modelID] = modelID
 		}
 	}
 	for _, modelID := range snapshot.CatalogModelIDs {

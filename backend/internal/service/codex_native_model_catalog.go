@@ -1,6 +1,10 @@
 package service
 
-import ()
+import (
+	"strings"
+
+	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
+)
 
 func accountModelServiceTarget(account *Account, model string) string {
 	if account.IsOpenAIPassthroughEnabled() {
@@ -11,6 +15,27 @@ func accountModelServiceTarget(account *Account, model string) string {
 
 // Codex's manifest lists Responses drivers, while image_generation uses a
 // separate tool model. Keep these local adapter choices out of upstream IDs.
+func codexNativeImageModelIDs(account *Account) []string {
+	if !account.IsOpenAIOAuthLike() {
+		return nil
+	}
+	ids := make([]string, 0)
+	for _, model := range openai.DefaultModels {
+		if IsGPTImageGenerationModel(model.ID) && IsGPTImageGenerationModel(accountModelServiceTarget(account, model.ID)) {
+			ids = append(ids, model.ID)
+		}
+	}
+	for id := range account.GetModelMapping() {
+		if !strings.Contains(id, "*") && IsGPTImageGenerationModel(accountModelServiceTarget(account, id)) {
+			ids = append(ids, id)
+		}
+	}
+	return dedupeAndSortModelIDs(ids)
+}
+
+func codexCatalogAllowsNativeImage(account *Account, target string, catalogIDs []string) bool {
+	return account.IsOpenAIOAuthLike() && len(catalogIDs) > 0 && IsGPTImageGenerationModel(target)
+}
 
 func accountModelServiceMetadata(account *Account, model string) UpstreamModelMetadata {
 	target := accountModelServiceTarget(account, model)

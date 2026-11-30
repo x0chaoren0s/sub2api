@@ -147,7 +147,8 @@ func accountCatalogAllowsModel(account *Account, model string) bool {
 	}
 	target := accountModelServiceTarget(account, model)
 	return slices.Contains(snapshot.CatalogModelIDs, target) ||
-		slices.Contains(snapshot.CatalogModelIDs, normalizeRequestedModelForLookup(account.Platform, target))
+		slices.Contains(snapshot.CatalogModelIDs, normalizeRequestedModelForLookup(account.Platform, target)) ||
+		codexCatalogAllowsNativeImage(account, target, snapshot.CatalogModelIDs)
 }
 
 // Chat protocols can be bridged; specialized purposes cannot.
@@ -264,6 +265,9 @@ func AccountModelServiceRows(account *Account) []ModelServiceRow {
 				ids[target] = true
 			}
 		}
+	}
+	for _, id := range codexNativeImageModelIDs(account) {
+		ids[id] = true
 	}
 	rows := make([]ModelServiceRow, 0, len(ids)+4)
 	for id := range ids {

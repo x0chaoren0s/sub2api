@@ -253,7 +253,8 @@ func (s *AccountTestService) FetchOpenAIAccountModels(ctx context.Context, accou
 			seen[model.ID] = true
 		}
 		for _, model := range openai.DefaultModels {
-			if IsGPTImageGenerationModel(model.ID) && account.IsModelSupported(model.ID) && !seen[model.ID] {
+			if IsGPTImageGenerationModel(model.ID) && account.IsModelSupported(model.ID) &&
+				ModelSupportsEndpoint(account, model.ID, "/v1/images/generations") && !seen[model.ID] {
 				if !passthrough && !IsGPTImageGenerationModel(account.GetMappedModel(model.ID)) {
 					continue
 				}
@@ -276,7 +277,8 @@ func (s *AccountTestService) FetchOpenAIAccountModels(ctx context.Context, accou
 			if !passthrough {
 				target = account.GetMappedModel(publicID)
 			}
-			if !IsGPTImageGenerationModel(target) {
+			if !IsGPTImageGenerationModel(target) || !account.IsModelSupported(publicID) ||
+				!ModelSupportsEndpoint(account, publicID, "/v1/images/generations") {
 				continue
 			}
 			payload.Data = append(payload.Data, openai.Model{ID: publicID, Object: "model", Type: "model", OwnedBy: "openai", DisplayName: openaiCodexDisplayName(publicID)})
