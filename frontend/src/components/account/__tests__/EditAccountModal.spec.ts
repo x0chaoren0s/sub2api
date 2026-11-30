@@ -357,6 +357,21 @@ describe('EditAccountModal', () => {
     wrapper.unmount()
   })
 
+  it('edits keyless speech accounts and preserves unknown media providers', async () => {
+    for (const provider of ['edge-tts', 'google-tts', 'future-provider']) {
+      const account = buildAccount()
+      account.credentials = { media_provider: provider }
+      updateAccountMock.mockReset().mockResolvedValue(account)
+      const wrapper = mountModal(account)
+      expect(wrapper.get<HTMLSelectElement>('[data-testid="media-provider"]').element.value).toBe(provider)
+      await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+      await flushPromises()
+      expect(updateAccountMock.mock.calls[0][1].credentials.media_provider).toBe(provider)
+      expect(updateAccountMock.mock.calls[0][1].credentials).not.toHaveProperty('api_key')
+      wrapper.unmount()
+    }
+  })
+
   it.each([
     [undefined, true],
     [['chat_completions', 'embeddings'], false]

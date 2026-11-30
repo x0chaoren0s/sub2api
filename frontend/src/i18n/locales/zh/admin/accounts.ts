@@ -4,6 +4,7 @@ export default {
         provider: '媒体来源',
         standard: '普通 OpenAI 兼容 API',
         cloudflareHint: '使用具有 Workers AI 权限的 API Token。Account ID 将组成官方 Workers AI 地址；免费额度不代表所有模型免费。',
+        freeTtsHint: '无需上游 Key 或地址。免费公开语音服务可能限流或不可用；保存后手动同步声音或语言目录。',
         billingHint: '调用仍需使用站内 API Key，并遵循分组、调度与站内计费。保存配置不代表已发现模型或调用成功。',
         cloudflareAccountIDInvalid: '请输入 32 位十六进制 Cloudflare Account ID',
         cloudflareTokenRequired: '请输入此来源的 Cloudflare API Token',

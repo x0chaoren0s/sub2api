@@ -34,5 +34,9 @@ describe('media provider credentials', () => {
     expect(credentials).toEqual({ media_provider: 'future', custom: true })
   })
 
-
+  it.each(['edge-tts', 'google-tts'])('omits credentials for %s and retains unrelated settings', (provider) => {
+    const credentials = { api_key: 'old', base_url: 'https://old.example', model_mapping: { voice: 'upstream' } }
+    expect(builder.applyMediaProviderCredentials(credentials, { provider, apiKey: '' })).toBeNull()
+    expect(credentials).toEqual({ media_provider: provider, model_mapping: { voice: 'upstream' } })
+  })
 })

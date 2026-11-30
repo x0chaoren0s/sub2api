@@ -3412,7 +3412,7 @@
 
 <script setup lang="ts">
 import MediaProviderFields from './MediaProviderFields.vue'
-import { applyMediaProviderCredentials, cloudflareAccountID } from './credentialsBuilder'
+import { applyMediaProviderCredentials, cloudflareAccountID, isKeylessMediaProvider } from './credentialsBuilder'
 import { ref, reactive, computed, watch, nextTick, onBeforeUnmount, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
@@ -4389,6 +4389,7 @@ const normalizeOpenAIEndpointCapabilities = (values: OpenAIEndpointCapability[])
 }
 
 const readOpenAIEndpointCapabilities = (credentials?: Record<string, unknown>): OpenAIEndpointCapability[] => {
+  if (isKeylessMediaProvider(String(credentials?.media_provider ?? ''))) return ['audio_speech']
   const raw = credentials?.openai_capabilities
   if (Array.isArray(raw)) {
     return normalizeOpenAIEndpointCapabilities(
@@ -4407,6 +4408,17 @@ const readOpenAIEndpointCapabilities = (credentials?: Record<string, unknown>): 
   }
   return ['chat_completions', 'embeddings', 'audio_speech']
 }
+
+watch(mediaProvider, (provider, previousProvider) => {
+  if (syncingForm.value) return
+  if (isKeylessMediaProvider(provider)) {
+    openAIEndpointCapabilities.value = ['audio_speech']
+  } else if (isKeylessMediaProvider(previousProvider)) {
+    openAIEndpointCapabilities.value = isKeylessMediaProvider(originalMediaProvider.value)
+      ? ['chat_completions', 'embeddings', 'audio_speech']
+      : readOpenAIEndpointCapabilities(props.account?.credentials)
+  }
+})
 
 const toggleOpenAIEndpointCapability = (capability: OpenAIEndpointCapability, event?: Event) => {
   if (openAIEndpointCapabilities.value.includes(capability)) {

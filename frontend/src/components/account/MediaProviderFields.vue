@@ -10,6 +10,8 @@
       >
         <option value="">{{ t('admin.accounts.media.standard') }}</option>
         <option value="cloudflare">Cloudflare Workers AI</option>
+        <option value="edge-tts">Edge TTS</option>
+        <option value="google-tts">Google TTS</option>
         <option v-if="provider && !MEDIA_PROVIDERS.includes(provider as typeof MEDIA_PROVIDERS[number])" :value="provider">{{ provider }}</option>
       </select>
     </label>
@@ -42,13 +44,14 @@
       <p v-if="canKeepToken" class="input-hint">{{ t('admin.accounts.leaveEmptyToKeep') }}</p>
       <p class="input-hint">{{ t('admin.accounts.media.cloudflareHint') }}</p>
     </template>
+    <p v-else-if="isKeylessMediaProvider(provider)" class="input-hint">{{ t('admin.accounts.media.freeTtsHint') }}</p>
     <p v-if="provider" class="input-hint">{{ t('admin.accounts.media.billingHint') }}</p>
   </div>
 </template>
 
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
-import { MEDIA_PROVIDERS } from './credentialsBuilder'
+import { MEDIA_PROVIDERS, isKeylessMediaProvider } from './credentialsBuilder'
 
 defineProps<{ provider: string; accountId: string; token: string; canKeepToken?: boolean }>()
 const emit = defineEmits<{

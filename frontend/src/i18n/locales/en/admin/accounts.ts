@@ -4,6 +4,7 @@ export default {
         provider: 'Media provider',
         standard: 'Standard OpenAI-compatible API',
         cloudflareHint: 'Use an API Token with Workers AI access. The Account ID forms the official Workers AI URL. A free allowance does not make every model free.',
+        freeTtsHint: 'No upstream key or URL is needed. These free public speech services may be rate limited or unavailable. Save, then manually sync the voice or language catalog.',
         billingHint: 'Calls still require your site API key and follow group routing, scheduling and site billing. Saving does not mean models were discovered or calls succeeded.',
         cloudflareAccountIDInvalid: 'Enter a 32-character hexadecimal Cloudflare Account ID',
         cloudflareTokenRequired: 'Enter a Cloudflare API Token for this provider',

@@ -222,6 +222,27 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
 
   afterEach(() => vi.useRealTimers())
 
+  it.each(['edge-tts', 'google-tts'])('creates %s without fabricated credentials or automatic billing probes', async (provider) => {
+    const wrapper = mountModal()
+    await selectButtonByText(wrapper, 'OpenAI')
+    await selectButtonByText(wrapper, 'API Key')
+    await wrapper.get('[data-tour="account-form-name"]').setValue('Free speech')
+    await wrapper.get('[data-testid="media-provider"]').setValue(provider)
+    expect(wrapper.find('input[type="password"]').exists()).toBe(false)
+    await wrapper.get('form#create-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(createAccountMock).toHaveBeenCalledWith(expect.objectContaining({
+      credentials: expect.objectContaining({ media_provider: provider }),
+      upstream_billing_probe_enabled: false
+    }))
+    const credentials = createAccountMock.mock.calls[0][0].credentials
+    expect(credentials.openai_capabilities).toEqual(['audio_speech'])
+    expect(credentials).not.toHaveProperty('api_key')
+    expect(credentials).not.toHaveProperty('base_url')
+    expect(probeUpstreamBillingMock).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
   it('creates Cloudflare with an explicit account ID and token', async () => {
     const wrapper = mountModal()
     await selectButtonByText(wrapper, 'OpenAI')

@@ -64,8 +64,8 @@
       <div v-else-if="!rows.length" class="rounded-xl border border-dashed border-gray-300 px-5 py-12 text-center dark:border-dark-600">
         <p class="font-medium text-gray-800 dark:text-gray-200">{{ t('admin.modelServices.empty') }}</p>
         <p class="mt-2 text-sm text-gray-500">{{ t('admin.modelServices.emptyHint') }}</p>
-        <p v-if="activeKind === 'images'" class="mt-3 text-sm text-gray-500">{{ t('admin.modelServices.mediaSetupHint') }}</p>
-        <RouterLink to="/admin/accounts" class="btn btn-secondary mt-4">{{ t(activeKind === 'images' ? 'admin.modelServices.configureImages' : 'admin.modelServices.manageAccounts') }}</RouterLink>
+        <p v-if="activeKind === 'images' || activeKind === 'tts'" class="mt-3 text-sm text-gray-500">{{ t('admin.modelServices.mediaSetupHint') }}</p>
+        <RouterLink to="/admin/accounts" class="btn btn-secondary mt-4">{{ t(activeKind === 'images' ? 'admin.modelServices.configureImages' : activeKind === 'tts' ? 'admin.modelServices.configureSpeech' : 'admin.modelServices.manageAccounts') }}</RouterLink>
       </div>
       <div v-else class="overflow-x-auto rounded-xl border border-gray-200 bg-white dark:border-dark-700 dark:bg-dark-800">
         <table class="w-full text-left text-sm">

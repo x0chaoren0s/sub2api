@@ -876,6 +876,19 @@ func (s *AccountTestService) fetchUpstreamModelListRequest(ctx context.Context, 
 	if account == nil {
 		return nil, nil, nil, newUpstreamModelSyncConfigError("Account is required", nil)
 	}
+	if isFreeTTSAccount(account) {
+		models, body, err := s.fetchFreeTTSModelCatalog(ctx, account)
+		if err != nil {
+			syncErr := &UpstreamModelSyncError{Kind: UpstreamModelSyncErrorUpstream,
+				Message: sanitizeUpstreamErrorMessage(err.Error()), Err: err}
+			var upstreamErr *freeTTSUpstreamError
+			if errors.As(err, &upstreamErr) {
+				syncErr.StatusCode = upstreamErr.status
+			}
+			return nil, nil, nil, syncErr
+		}
+		return models, body, nil, err
+	}
 	if isCloudflareWorkersAIAccount(account) {
 		models, body, err := s.fetchCloudflareWorkersAIModelCatalog(ctx, account)
 		return models, body, nil, err

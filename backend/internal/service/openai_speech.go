@@ -56,6 +56,13 @@ func (s *OpenAIGatewayService) ForwardSpeech(ctx context.Context, c *gin.Context
 	if upstreamModel != original {
 		upstreamBody = ReplaceModelInBody(body, upstreamModel)
 	}
+	if isFreeTTSAccount(account) {
+		result, err := s.forwardFreeTTSAudio(ctx, c, account, upstreamBody, upstreamModel)
+		if result != nil {
+			result.Model, result.BillingModel, result.UpstreamModel = original, billingModel, upstreamModel
+		}
+		return result, err
+	}
 	key := strings.TrimSpace(account.GetOpenAIProtocolAPIKey())
 	if key == "" {
 		return nil, fmt.Errorf("speech account %d is missing api_key", account.ID)

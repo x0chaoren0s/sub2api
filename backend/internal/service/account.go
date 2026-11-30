@@ -1952,6 +1952,9 @@ func (a *Account) SupportsOpenAIEndpointCapability(capability OpenAIEndpointCapa
 	if !a.IsOpenAICompatible() {
 		return false
 	}
+	if isFreeTTSAccount(a) && capability != OpenAIEndpointCapabilitySpeech {
+		return false
+	}
 	if isCloudflareWorkersAIAccount(a) {
 		return false // Workers AI media use the native image adapter.
 	}
@@ -2133,6 +2136,9 @@ func (a *Account) SupportsOpenAIImageCapability(capability OpenAIImagesCapabilit
 		return true
 	}
 	if !a.IsOpenAI() {
+		return false
+	}
+	if isFreeTTSAccount(a) {
 		return false
 	}
 	switch capability {

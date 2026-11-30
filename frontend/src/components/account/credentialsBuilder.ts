@@ -6,13 +6,16 @@ import {
   type ProviderProtocolRule
 } from '@/constants/platformCatalog'
 
-export const MEDIA_PROVIDERS = ['cloudflare'] as const
+export const MEDIA_PROVIDERS = ['cloudflare', 'edge-tts', 'google-tts'] as const
 
 export function cloudflareAccountID(baseURL: unknown): string {
   if (typeof baseURL !== 'string') return ''
   return /^https:\/\/api\.cloudflare\.com\/client\/v4\/accounts\/([a-f\d]{32})\/ai\/?$/i.exec(baseURL.trim())?.[1] ?? ''
 }
 
+export function isKeylessMediaProvider(provider: string): boolean {
+  return provider === 'edge-tts' || provider === 'google-tts'
+}
 
 export function applyMediaProviderCredentials(
   credentials: Record<string, unknown>,
@@ -25,6 +28,12 @@ export function applyMediaProviderCredentials(
   }
 ): string | null {
   const { provider, originalProvider = '', hasExistingApiKey = false } = options
+  if (isKeylessMediaProvider(provider)) {
+    credentials.media_provider = provider
+    delete credentials.api_key
+    delete credentials.base_url
+    return null
+  }
   // Preserve providers introduced by newer servers until explicitly changed.
   if (provider && provider !== 'cloudflare') {
     return provider === originalProvider ? null : 'providerInvalid'

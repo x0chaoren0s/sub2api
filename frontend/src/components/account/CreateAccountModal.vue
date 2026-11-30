@@ -4145,7 +4145,7 @@
 
 <script setup lang="ts">
 import MediaProviderFields from './MediaProviderFields.vue'
-import { applyMediaProviderCredentials } from './credentialsBuilder'
+import { applyMediaProviderCredentials, isKeylessMediaProvider } from './credentialsBuilder'
 import { ref, reactive, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
@@ -5103,6 +5103,14 @@ const form = reactive({
   rate_multiplier: 1,
   group_ids: [] as number[],
   expires_at: null as number | null
+})
+
+watch(activeMediaProvider, (provider, previousProvider) => {
+  if (isKeylessMediaProvider(provider)) {
+    openAIEndpointCapabilities.value = ['audio_speech']
+  } else if (isKeylessMediaProvider(previousProvider)) {
+    openAIEndpointCapabilities.value = ['chat_completions', 'embeddings', 'audio_speech']
+  }
 })
 
 // Helper to check if current type needs OAuth flow

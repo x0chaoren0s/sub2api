@@ -51,6 +51,7 @@ export default {
     emptyHint: 'Adjust the filters or sync a model catalog in account management.',
     manageAccounts: 'Manage accounts',
     configureImages: 'Configure Cloudflare images',
+    configureSpeech: 'Configure Edge TTS / Google TTS',
     mediaSetupHint: 'Add an OpenAI API Key account in account management, choose a media provider, save and manually sync its catalog.',
     loadFailed: 'Failed to load model services',
     editFailed: 'Failed to load account editor',

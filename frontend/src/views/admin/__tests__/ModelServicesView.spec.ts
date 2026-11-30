@@ -75,6 +75,7 @@ describe('ModelServicesView', () => {
 
   it.each([
     ['images', 'Cloudflare'],
+    ['tts', 'Edge TTS']
   ])('offers a real configuration entry for empty %s catalogs', async (kind, label) => {
     list.mockResolvedValue({ items: [], total: 0, counts: {}, page: 1, page_size: 20 })
     const { wrapper } = await mountView(`/admin/model-services/${kind}`)

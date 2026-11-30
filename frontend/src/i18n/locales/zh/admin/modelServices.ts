@@ -51,6 +51,7 @@ export default {
     emptyHint: '调整筛选条件，或到账号管理中同步模型目录。',
     manageAccounts: '账号管理',
     configureImages: '配置 Cloudflare 生图来源',
+    configureSpeech: '配置 Edge TTS / Google TTS 来源',
     mediaSetupHint: '到账号管理添加 OpenAI API Key 类型账号，选择媒体来源，保存后手动同步目录。',
     loadFailed: '加载模型服务失败',
     editFailed: '加载账号编辑信息失败',
