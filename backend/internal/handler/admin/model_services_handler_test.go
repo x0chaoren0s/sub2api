@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/adminaccess"
@@ -28,6 +29,24 @@ func (s *modelServicesAdminStub) GetAccount(_ context.Context, id int64) (*servi
 		}
 	}
 	return nil, service.ErrAccountNotFound
+}
+func (s *modelServicesAdminStub) SetAccountModelServiceEnabled(ctx context.Context, id int64, model string, enabled bool) (*service.Account, error) {
+	s.stateCalls++
+	if s.err != nil {
+		return nil, s.err
+	}
+	account, err := s.GetAccount(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	patch, _, err := service.PrepareAccountModelServiceState(ctx, account, model, enabled)
+	if err != nil {
+		return nil, err
+	}
+	for key, value := range patch {
+		account.Extra[key] = value
+	}
+	return account, nil
 }
 
 func (s *modelServicesAdminStub) ListAccountsForSchedulerScoreFilter(context.Context, string, string, string, string, int64, string) ([]service.Account, error) {
@@ -58,6 +77,7 @@ func modelServicesTestRouter(s *modelServicesAdminStub, principal *adminaccess.P
 	}
 	h := &AccountHandler{adminService: s}
 	r.GET("/api/v1/admin/model-services", h.ListModelServices)
+	r.PUT("/api/v1/admin/accounts/:id/model-services", h.SetModelServiceEnabled)
 	return r
 }
 
@@ -126,6 +146,73 @@ func TestModelServicesListFiltersAccountGroupSearchAndStatus(t *testing.T) {
 			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &payload))
 			require.Equal(t, tc.total, payload.Data.Total)
 		})
+	}
+}
+
+func TestModelServicesListHidesDisabledModelsBeforeCountsAndPagination(t *testing.T) {
+	first := modelServicesTestAccount(1, "first", nil)
+	first.Extra["model_service_disabled_models"] = map[string]any{"embed": true}
+	r := modelServicesTestRouter(&modelServicesAdminStub{accounts: []service.Account{first, modelServicesTestAccount(2, "second", nil)}}, nil)
+	for _, tc := range []struct {
+		query             string
+		total, embeddings int
+	}{
+		{"", 3, 1}, {"&include_hidden=true", 4, 2},
+	} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/admin/model-services?page_size=100"+tc.query, nil))
+		require.Equal(t, 200, w.Code, w.Body.String())
+		var result struct {
+			Data struct {
+				Total  int            `json:"total"`
+				Counts map[string]int `json:"counts"`
+			} `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+		require.Equal(t, tc.total, result.Data.Total)
+		require.Equal(t, tc.embeddings, result.Data.Counts["embeddings"])
+	}
+}
+
+func TestModelServiceStateWriteScopesAndCredentialIsolation(t *testing.T) {
+	for _, tc := range []struct {
+		name, permission string
+		group            int64
+		want             int
+	}{
+		{"write correct group", "accounts.models.write", 8, 200},
+		{"read only", "accounts.read", 8, 403},
+		{"write other group", "accounts.models.write", 9, 403},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stub := &modelServicesAdminStub{accounts: []service.Account{modelServicesTestAccount(1, "source", []int64{8})}}
+			principal := &adminaccess.Principal{Policy: adminaccess.Policy{Rules: []adminaccess.Rule{{Permissions: []string{tc.permission}, GroupIDs: []int64{tc.group}, AccountTypes: []string{service.AccountTypeAPIKey}}}}}
+			router := modelServicesTestRouter(stub, principal)
+			request := httptest.NewRequest(http.MethodPut, "/api/v1/admin/accounts/1/model-services", strings.NewReader(`{"model_id":"embed","enabled":false}`))
+			request.Header.Set("Content-Type", "application/json")
+			result := httptest.NewRecorder()
+			router.ServeHTTP(result, request)
+			require.Equal(t, tc.want, result.Code, result.Body.String())
+			require.NotContains(t, result.Body.String(), "DO_NOT_EXPOSE")
+			if tc.want == 200 {
+				require.Equal(t, 1, stub.stateCalls)
+				require.Contains(t, result.Body.String(), `"hidden":true`)
+			} else {
+				require.Zero(t, stub.stateCalls)
+			}
+		})
+	}
+}
+
+func TestModelServiceStateRejectsInvalidPayload(t *testing.T) {
+	for _, body := range []string{`{}`, `{"model_id":"embed"}`, `{"model_id":"embed","enabled":null}`, `{"model_id":" ","enabled":true}`, `{"model_id":"embed","enabled":"false"}`} {
+		stub := &modelServicesAdminStub{accounts: []service.Account{modelServicesTestAccount(1, "source", nil)}}
+		request := httptest.NewRequest(http.MethodPut, "/api/v1/admin/accounts/1/model-services", strings.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		result := httptest.NewRecorder()
+		modelServicesTestRouter(stub, nil).ServeHTTP(result, request)
+		require.Equal(t, 400, result.Code, body)
+		require.Zero(t, stub.stateCalls)
 	}
 }
 

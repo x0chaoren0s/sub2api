@@ -141,6 +141,9 @@ func accountCatalogAllowsModel(account *Account, model string) bool {
 	if account == nil {
 		return false
 	}
+	if IsModelServiceModelHidden(account, model) {
+		return false
+	}
 	snapshot := account.GetUpstreamModelMetadataSnapshot()
 	if snapshot == nil || snapshot.CatalogModelIDs == nil || strings.TrimSpace(model) == "" {
 		return true
@@ -175,6 +178,8 @@ type ModelServiceRow struct {
 	AccountName          string                             `json:"account_name"`
 	Platform             string                             `json:"platform"`
 	ModelID              string                             `json:"model_id"`
+	Hidden               bool                               `json:"hidden"`
+	Enabled              bool                               `json:"enabled"`
 	ServiceKinds         []string                           `json:"service_kinds"`
 	InputModalities      []string                           `json:"input_modalities"`
 	OutputModalities     []string                           `json:"output_modalities"`
@@ -196,6 +201,10 @@ type ModelServiceIntegration struct {
 
 func modelServiceIntegration(account *Account, kind string, endpoints []string, model string, native bool) ModelServiceIntegration {
 	state := ModelServiceIntegration{IntegrationStatus: "discovered_only", BlockingReason: "endpoint_not_integrated"}
+	if IsModelServiceModelHidden(account, model) {
+		state.BlockingReason = "model_disabled"
+		return state
+	}
 	if model != "" && !account.IsModelSupported(model) {
 		state.BlockingReason = "model_not_allowed"
 		return state
@@ -285,6 +294,8 @@ func AccountModelServiceRows(account *Account) []ModelServiceRow {
 			kinds = []string{"unknown"}
 		}
 		row := ModelServiceRow{AccountID: account.ID, AccountName: account.Name, Platform: account.Platform, ModelID: id, ServiceKinds: kinds, InputModalities: metadata.InputModalities, OutputModalities: metadata.OutputModalities, DeclaredEndpoints: metadata.DeclaredEndpoints, SupportedEndpoints: metadata.SupportedEndpoints, ClassificationSource: source, IntegrationStatus: "discovered_only", BlockingReason: "endpoint_not_integrated", Metadata: metadata}
+		row.Hidden = IsModelServiceModelHidden(account, id)
+		row.Enabled = account.IsModelSupported(id)
 		if snapshot != nil {
 			row.SyncedAt = snapshot.SyncedAt
 			if source == "provider_adapter" {

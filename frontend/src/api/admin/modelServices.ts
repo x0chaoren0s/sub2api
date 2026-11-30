@@ -13,6 +13,8 @@ export interface ModelServiceRow extends ModelServiceStatus {
   account_name: string
   platform: string
   model_id: string
+  hidden: boolean
+  enabled: boolean
   service_kinds: string[] | null
   input_modalities: string[] | null
   output_modalities: string[] | null
@@ -37,6 +39,7 @@ export interface ModelServiceFilters {
   group_id?: number
   search?: string
   status?: ModelServiceIntegrationStatus
+  include_hidden?: boolean
   page?: number
   page_size?: number
 }
@@ -56,4 +59,9 @@ export async function list(filters: ModelServiceFilters = {}): Promise<ModelServ
   return data
 }
 
-export default { list }
+export async function setEnabled(accountID: number, modelID: string, enabled: boolean): Promise<Pick<ModelServiceRow, 'account_id' | 'model_id' | 'enabled' | 'hidden'>> {
+  const { data } = await apiClient.put(`/admin/accounts/${accountID}/model-services`, { model_id: modelID, enabled })
+  return data
+}
+
+export default { list, setEnabled }

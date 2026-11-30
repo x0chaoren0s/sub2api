@@ -7,6 +7,16 @@ const originalAdapter = apiClient.defaults.adapter
 afterEach(() => { apiClient.defaults.adapter = originalAdapter })
 
 describe('admin model service listing', () => {
+  it('saves a single account model state without sending credentials', async () => {
+    apiClient.defaults.adapter = async config => {
+      expect(config.url).toBe('/admin/accounts/7/model-services')
+      expect(config.method).toBe('put')
+      expect(JSON.parse(config.data)).toEqual({ model_id: 'vendor/vector', enabled: false })
+      return { config, status: 200, statusText: 'OK', headers: {}, data: { code: 0, data: { account_id: 7, model_id: 'vendor/vector', enabled: false, hidden: true } } }
+    }
+    const result = await adminAPI.modelServices.setEnabled(7, 'vendor/vector', false)
+    expect(result.hidden).toBe(true)
+  })
   it('sends snapshot filters and retains empty supported endpoints through the standard envelope', async () => {
     const adapter: AxiosAdapter = async config => {
       expect(config.url).toBe('/admin/model-services')

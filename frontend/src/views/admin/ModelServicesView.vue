@@ -56,6 +56,10 @@
             <option value="discovered_only">{{ t('admin.modelServices.discovered_only') }}</option>
           </select>
         </label>
+        <label class="flex items-center gap-2 pb-3 text-sm text-gray-600 dark:text-gray-300">
+          <input v-model="includeHidden" name="include_hidden" type="checkbox" class="rounded" @change="applyFilters" />
+          {{ t('admin.modelServices.showHidden') }}
+        </label>
         <button type="submit" class="btn btn-primary" :disabled="loading">{{ t('admin.modelServices.apply') }}</button>
         <button type="button" class="btn btn-secondary" @click="resetFilters">{{ t('admin.modelServices.reset') }}</button>
       </form>
@@ -64,6 +68,7 @@
         <p>{{ t('admin.modelServices.snapshotHint') }}</p>
         <p>{{ t('admin.modelServices.statusHint') }}</p>
         <p>{{ t('admin.modelServices.pricingHint') }}</p>
+        <p>{{ t('admin.modelServices.visibilityHint') }}</p>
       </div>
       <div v-if="error" role="alert" class="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-800 dark:bg-red-900/20 dark:text-red-300">{{ error }}</div>
       <div v-if="loading" class="flex justify-center py-12"><LoadingSpinner /></div>
@@ -90,6 +95,7 @@
             <tr v-for="row in rows" :key="rowKey(row)" class="align-top">
               <td class="min-w-52 max-w-72 px-4 py-4">
                 <div class="break-words font-medium text-gray-900 dark:text-white">{{ row.model_id || t('admin.modelServices.nativeOperation') }}</div>
+                <span v-if="row.hidden" class="mt-1 inline-block rounded bg-gray-100 px-2 py-1 text-xs text-gray-500 dark:bg-dark-700">{{ t('admin.modelServices.hidden') }}</span>
                 <div v-if="row.metadata.display_name && row.metadata.display_name !== row.model_id" class="mt-1 text-xs text-gray-500">{{ row.metadata.display_name }}</div>
                 <div class="mt-2 text-xs text-gray-600 dark:text-gray-300">{{ row.account_name }} <span class="text-gray-400">#{{ row.account_id }}</span></div>
                 <div class="mt-1 text-xs text-gray-500">{{ row.platform }}</div>
@@ -142,6 +148,8 @@
               </td>
               <td class="px-4 py-4">
                 <div class="flex flex-col items-start gap-2 whitespace-nowrap">
+                  <button v-if="row.model_id && (row.hidden || row.enabled === false)" type="button" class="btn btn-secondary btn-sm" :disabled="saving.has(rowKey(row))" @click="setModelEnabled(row, true)">{{ t('admin.modelServices.enable') }}</button>
+                  <button v-if="row.model_id && !row.hidden" type="button" class="text-xs text-gray-500 hover:underline disabled:opacity-50" :disabled="saving.has(rowKey(row))" @click="setModelEnabled(row, false)">{{ t('admin.modelServices.hide') }}</button>
                   <button type="button" class="btn btn-secondary btn-sm" :disabled="syncing.has(row.account_id)" @click="syncAccount(row.account_id)">{{ t(syncing.has(row.account_id) ? 'admin.modelServices.syncing' : 'admin.modelServices.sync') }}</button>
                   <button type="button" class="text-xs text-primary-700 hover:underline disabled:opacity-50 dark:text-primary-300" :disabled="editing" @click="editAccount(row.account_id)">{{ t('admin.modelServices.editAccount') }}</button>
                 </div>
@@ -190,10 +198,12 @@ const accountsLoading = ref(false)
 let accountRequestID = 0
 const groupID = ref('')
 const status = ref<ModelServiceIntegrationStatus | ''>('')
+const includeHidden = ref(false)
 const page = ref(1)
 const pageSize = ref(20)
 const total = ref(0)
 const syncing = ref(new Set<number>())
+const saving = ref(new Set<string>())
 const editing = ref(false)
 const showEdit = ref(false)
 const editTarget = ref<Account | null>(null)
@@ -268,6 +278,7 @@ async function load() {
       group_id: groupID.value ? Number(groupID.value) : undefined,
       search: search.value.trim() || undefined,
       status: status.value || undefined,
+      include_hidden: includeHidden.value || undefined,
       page: page.value,
       page_size: pageSize.value
     })
@@ -294,6 +305,7 @@ function resetFilters() {
   accountID.value = ''
   groupID.value = ''
   status.value = ''
+  includeHidden.value = false
   applyFilters()
 }
 function changePage(value: number) {
@@ -317,6 +329,23 @@ async function syncAccount(id: number) {
     appStore.showError(error.value)
   } finally {
     syncing.value.delete(id)
+  }
+}
+async function setModelEnabled(row: ModelServiceRow, enabled: boolean) {
+  const key = rowKey(row)
+  if (saving.value.has(key)) return
+  saving.value.add(key)
+  error.value = ''
+  try {
+    await adminAPI.modelServices.setEnabled(row.account_id, row.model_id, enabled)
+    appStore.showSuccess(t(enabled ? 'admin.modelServices.enableSuccess' : 'admin.modelServices.hideSuccess'))
+    page.value = 1
+    await load()
+  } catch (err) {
+    error.value = extractApiErrorMessage(err, t('admin.modelServices.saveFailed'))
+    appStore.showError(error.value)
+  } finally {
+    saving.value.delete(key)
   }
 }
 async function editAccount(id: number) {

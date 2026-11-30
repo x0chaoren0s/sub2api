@@ -13,6 +13,14 @@ export default {
     allAccounts: '全部账号',
     accountSearch: '搜索账号名称或 ID',
     loadAccountsFailed: '加载账号选项失败',
+    showHidden: '显示已隐藏',
+    hidden: '已隐藏并停用',
+    hide: '隐藏',
+    enable: '启用',
+    hideSuccess: '已隐藏并停用该账号的模型',
+    enableSuccess: '模型已启用；可用性仍受账号及端点配置限制',
+    saveFailed: '保存模型状态失败',
+    visibilityHint: '隐藏会停止该账号使用此模型及其别名。勾选“显示已隐藏”可重新启用；同步模型会保留设置。',
     group: '分组',
     allGroups: '全部分组',
     search: '搜索模型或账号',
@@ -68,6 +76,7 @@ export default {
       credentials_missing: '来源凭据未配置，请编辑账号',
       provider_config_invalid: '来源配置无效，请检查账号配置',
       model_not_allowed: '账号模型白名单未放行',
+      model_disabled: '该模型已隐藏并停用'
     },
     kinds: {
       chat: '对话', embeddings: '向量', rerank: '重排', images: '图像', videos: '视频',

@@ -550,6 +550,10 @@ func (s *stubAdminService) UpdateAccountExtra(ctx context.Context, id int64, upd
 	return nil
 }
 
+func (s *stubAdminService) SetAccountModelServiceEnabled(ctx context.Context, id int64, model string, enabled bool) (*service.Account, error) {
+	return s.GetAccount(ctx, id)
+}
+
 func (s *stubAdminService) DeleteAccount(ctx context.Context, id int64) error {
 	return nil
 }

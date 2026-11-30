@@ -81,6 +81,23 @@ func (h *GatewayHandler) writeModelsListResponse(c *gin.Context, models any) {
 			_ = json.Unmarshal(entry["id"], &ids[i])
 		}
 		platform, _ := middleware2.GetForcePlatformFromContext(c)
+		visibleIDs, err := h.gatewayService.FilterHiddenModelServiceIDs(c.Request.Context(), apiKey.Group, platform, ids)
+		if err != nil {
+			writeOpenAIModelsError(c, http.StatusServiceUnavailable, "api_error", "Failed to read model availability")
+			return
+		}
+		visible := make(map[string]bool, len(visibleIDs))
+		for _, id := range visibleIDs {
+			visible[id] = true
+		}
+		kept := make([]map[string]json.RawMessage, 0, len(entries))
+		for i, entry := range entries {
+			if visible[ids[i]] {
+				kept = append(kept, entry)
+			}
+		}
+		entries = kept
+		ids = visibleIDs
 		limits := h.gatewayService.ModelTokenLimitsForGroup(c.Request.Context(), apiKey.Group, platform, ids)
 		for i, entry := range entries {
 			for field, value := range limits[ids[i]] {

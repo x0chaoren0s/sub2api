@@ -24,6 +24,11 @@ func (h *AccountHandler) ListModelServices(c *gin.Context) {
 	kind := strings.TrimSpace(c.Query("service_kind"))
 	status := strings.TrimSpace(c.Query("status"))
 	search := strings.ToLower(strings.TrimSpace(c.Query("search")))
+	includeHidden, hiddenErr := strconv.ParseBool(c.DefaultQuery("include_hidden", "false"))
+	if hiddenErr != nil {
+		response.BadRequest(c, "隐藏模型筛选无效")
+		return
+	}
 	if (kind != "" && !slices.Contains(modelServiceListKinds, kind)) ||
 		(status != "" && status != "integrated" && status != "discovered_only") || len(search) > 512 {
 		response.BadRequest(c, "模型服务筛选无效")
@@ -89,6 +94,9 @@ func (h *AccountHandler) ListModelServices(c *gin.Context) {
 			continue
 		}
 		for _, row := range service.AccountModelServiceRows(account) {
+			if row.Hidden && !includeHidden {
+				continue
+			}
 			if search != "" && !strings.Contains(strings.ToLower(row.AccountName), search) &&
 				!strings.Contains(strings.ToLower(row.ModelID), search) &&
 				!strings.Contains(strings.ToLower(row.Metadata.DisplayName), search) {
@@ -135,4 +143,40 @@ func (h *AccountHandler) ListModelServices(c *gin.Context) {
 		return
 	}
 	response.Success(c, gin.H{"items": items, "total": total, "page": page, "page_size": pageSize, "counts": counts})
+}
+
+func (h *AccountHandler) SetModelServiceEnabled(c *gin.Context) {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		response.BadRequest(c, "账号 ID 无效")
+		return
+	}
+	var request struct {
+		ModelID string `json:"model_id" binding:"required"`
+		Enabled *bool  `json:"enabled" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&request); err != nil || request.Enabled == nil || strings.TrimSpace(request.ModelID) == "" {
+		response.BadRequest(c, "请提供模型 ID 与启用状态")
+		return
+	}
+	account, err := h.adminService.GetAccount(c.Request.Context(), id)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	resource := adminaccess.Account{ID: account.ID, GroupIDs: account.GroupIDs, Type: account.Type, Platform: account.Platform}
+	if principal := adminaccess.RestrictedFromContext(c.Request.Context()); principal != nil && !principal.Policy.AllowsAccount("accounts.models.write", resource) {
+		response.Forbidden(c, "无权修改此账号的模型")
+		return
+	}
+	model := strings.TrimSpace(request.ModelID)
+	updated, err := h.adminService.SetAccountModelServiceEnabled(c.Request.Context(), id, model, *request.Enabled)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	if h.modelServicesGateway != nil {
+		h.modelServicesGateway.InvalidateAvailableModelsCache(nil, "")
+	}
+	response.Success(c, gin.H{"account_id": id, "model_id": model, "hidden": service.IsModelServiceModelHidden(updated, model), "enabled": updated.IsModelSupported(model)})
 }

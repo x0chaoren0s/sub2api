@@ -1575,6 +1575,9 @@ func (s *GatewayService) GetAvailableModels(ctx context.Context, groupID *int64,
 				continue
 			}
 			hasAnyMapping = true
+			if IsModelServiceModelHidden(&acc, model) {
+				continue
+			}
 			modelSet[model] = struct{}{}
 		}
 	}

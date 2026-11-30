@@ -138,6 +138,38 @@ describe('ModelServicesView', () => {
     wrapper.unmount()
   })
 
+  it('hides only the selected account model and lets the administrator reveal and enable it again', async () => {
+    const { wrapper } = await mountView('/admin/model-services/embeddings')
+    list.mockResolvedValueOnce({ items: [service(8)], total: 1, counts: { embeddings: 1 }, page: 1, page_size: 20 })
+    const hide = wrapper.findAll('tbody tr')[0].findAll('button').find(button => button.text() === '隐藏')!
+    expect(hide).toBeDefined()
+    await hide.trigger('click')
+    await flushPromises()
+    expect(setEnabled).toHaveBeenCalledWith(7, 'vector', false)
+    expect(wrapper.findAll('tbody tr')).toHaveLength(1)
+    expect(wrapper.get('tbody tr').text()).toContain('Source 8')
+    list.mockResolvedValueOnce({ items: [service(7, { hidden: true, enabled: false, blocking_reason: 'model_disabled' })], total: 1, counts: { embeddings: 1 }, page: 1, page_size: 20 })
+    await wrapper.get('input[name="include_hidden"]').setValue(true)
+    await flushPromises()
+    expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ include_hidden: true, page: 1 }))
+    await wrapper.findAll('tbody button').find(button => button.text() === '启用')!.trigger('click')
+    await flushPromises()
+    expect(setEnabled).toHaveBeenLastCalledWith(7, 'vector', true)
+    wrapper.unmount()
+  })
+
+  it('allows an explicit whitelist enable and preserves the row when saving fails', async () => {
+    list.mockResolvedValue({ items: [service(7, { enabled: false, blocking_reason: 'model_not_allowed' })], total: 1, counts: {}, page: 1, page_size: 20 })
+    setEnabled.mockRejectedValueOnce({ message: 'Unable to save model state' })
+    const { wrapper } = await mountView()
+    await wrapper.findAll('tbody button').find(button => button.text() === '启用')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toContain('Unable to save model state')
+    expect(wrapper.findAll('tbody tr')).toHaveLength(1)
+    expect(sync).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
   it('distinguishes observed historical results, unknown endpoints and empty catalogs', async () => {
     list.mockResolvedValueOnce({
       items: [service(7, {

@@ -13,6 +13,14 @@ export default {
     allAccounts: 'All accounts',
     accountSearch: 'Search account name or ID',
     loadAccountsFailed: 'Failed to load account options',
+    showHidden: 'Show hidden',
+    hidden: 'Hidden and disabled',
+    hide: 'Hide',
+    enable: 'Enable',
+    hideSuccess: 'Model hidden and disabled for this account',
+    enableSuccess: 'Model enabled; account and endpoint configuration still applies',
+    saveFailed: 'Failed to save model state',
+    visibilityHint: 'Hiding stops this account from using the model and its aliases. Select “Show hidden” to enable it again. Syncing preserves this setting.',
     group: 'Group',
     allGroups: 'All groups',
     search: 'Search models or accounts',
@@ -68,6 +76,7 @@ export default {
       credentials_missing: 'Provider credentials are missing; edit the account',
       provider_config_invalid: 'Invalid provider configuration; check the account',
       model_not_allowed: 'Model is not allowed by the account whitelist',
+      model_disabled: 'This model is hidden and disabled'
     },
     kinds: {
       chat: 'Chat', embeddings: 'Embeddings', rerank: 'Rerank', images: 'Images', videos: 'Videos',
