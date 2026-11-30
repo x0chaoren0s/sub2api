@@ -22,6 +22,7 @@ func TestExtractPromptSnapshotProtocols(t *testing.T) {
 		{"anthropic_messages", `{"messages":[{"role":"user","content":[{"type":"text","text":"claude"}]}]}`, "claude", 1},
 		{"gemini", `{"contents":[{"role":"user","parts":[{"text":"gemini"},{"inline_data":{"data":"BASE64"}}]}]}`, "gemini", 1},
 		{"openai_images", `{"prompt":"draw a cat","image":"BASE64SECRET"}`, "draw a cat", 1},
+		{"openai_speech", `{"input":"读取这句合成文本","model":"en","voice":"BASE64SECRET"}`, "读取这句合成文本", 1},
 		{"responses_websocket", `{"type":"response.create","response":{"input":"turn two"}}`, "turn two", 1},
 	}
 	for _, tt := range tests {

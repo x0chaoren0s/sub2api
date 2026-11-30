@@ -465,6 +465,10 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 	if cost != nil && cost.BillingMode != "" {
 		billingMode := cost.BillingMode
 		usageLog.BillingMode = &billingMode
+	} else if result.AudioUsage != nil {
+		// Preserve the audio billing mode even at zero price and zero tokens.
+		billingMode := string(BillingModePerRequest)
+		usageLog.BillingMode = &billingMode
 	} else if isVideoUsage {
 		billingMode := string(BillingModeVideo)
 		usageLog.BillingMode = &billingMode

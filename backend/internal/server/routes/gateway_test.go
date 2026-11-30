@@ -375,6 +375,24 @@ func TestGatewayRoutesCompositeOpenAIOnlyEndpointsRequireOpenAITarget(t *testing
 	require.NotEqual(t, http.StatusNotFound, w.Code)
 }
 
+func TestGatewayRoutesSpeechPlatformGateAndAliases(t *testing.T) {
+	for _, platform := range []string{service.PlatformOpenAI, service.PlatformAnthropic, service.PlatformGemini} {
+		router := newGatewayRoutesTestRouter(platform)
+		for _, path := range []string{"/audio/speech", "/v1/audio/speech"} {
+			req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"model":"voice","input":"hello"}`))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+			if platform == service.PlatformOpenAI {
+				require.NotEqual(t, http.StatusNotFound, w.Code, w.Body.String())
+			} else {
+				require.Equal(t, http.StatusNotFound, w.Code, w.Body.String())
+				require.Contains(t, w.Body.String(), "Speech API is not supported")
+			}
+		}
+	}
+}
+
 func TestGatewayRoutesGrokAllowsCLICompatibilityEntrypoints(t *testing.T) {
 	router := newGatewayRoutesTestRouter(service.PlatformGrok)
 

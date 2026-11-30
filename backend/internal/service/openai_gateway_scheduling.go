@@ -473,6 +473,8 @@ func modelSupportsOpenAIRequestCapability(ctx context.Context, account *Account,
 	switch capability {
 	case OpenAIEndpointCapabilityEmbeddings:
 		endpoint = "/v1/embeddings"
+	case OpenAIEndpointCapabilitySpeech:
+		endpoint = "/v1/audio/speech"
 	case OpenAIEndpointCapabilityAlphaSearch:
 		endpoint = "/v1/alpha/search"
 	case OpenAIEndpointCapabilityLive:

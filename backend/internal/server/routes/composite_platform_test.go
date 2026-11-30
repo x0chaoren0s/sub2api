@@ -83,6 +83,40 @@ func TestCompositeTargetPlatformMiddlewareResolvesModelAndRestoresBody(t *testin
 	require.Equal(t, http.StatusNoContent, w.Code)
 }
 
+func TestCompositeSpeechRouteUsesItsOwnEndpointAndPreservesInput(t *testing.T) {
+	for _, path := range []string{"/v1/audio/speech", "/audio/speech"} {
+		router := gin.New()
+		resolver := service.NewCompositeRouteResolver(compositeRouteRepoStub{routes: []service.CompositeModelRoute{{
+			ID: 1, GroupID: 1, PublicModel: "public-voice", MatchType: service.CompositeRouteMatchExact,
+			TargetPlatform: service.PlatformOpenAI, UpstreamModel: "en",
+			Endpoint: service.CompositeRouteEndpointAudioSpeech, Enabled: true,
+		}}})
+		router.Use(func(c *gin.Context) {
+			groupID := int64(1)
+			c.Set(string(servermiddleware.ContextKeyAPIKey), &service.APIKey{
+				GroupID: &groupID, Group: &service.Group{ID: groupID, Platform: service.PlatformComposite},
+			})
+			c.Next()
+		})
+		router.Use(compositeTargetPlatformMiddleware(resolver))
+		router.POST(path, func(c *gin.Context) {
+			require.Equal(t, service.PlatformOpenAI, getGroupPlatform(c))
+			model, ok := service.ResolvedUpstreamModelFromContext(c.Request.Context())
+			require.True(t, ok)
+			require.Equal(t, "en", model)
+			body, err := io.ReadAll(c.Request.Body)
+			require.NoError(t, err)
+			require.JSONEq(t, `{"model":"en","input":"测试 😀","speed":1}`, string(body))
+			c.Status(http.StatusNoContent)
+		})
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"model":"public-voice","input":"测试 😀","speed":1}`))
+		req.Header.Set("Content-Type", "application/json")
+		router.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+	}
+}
+
 func TestCompositeTargetPlatformMiddlewareUsesExplicitRouteAndRewritesBody(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()

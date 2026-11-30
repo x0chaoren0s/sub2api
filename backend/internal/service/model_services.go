@@ -234,7 +234,8 @@ func modelServiceEndpointIntegrated(account *Account, kind, endpoint string) boo
 	case "videos":
 		return account.IsGrok()
 	case "tts":
-		return account.IsGrok() && endpoint == "/v1/tts"
+		return account.IsOpenAI() && endpoint == "/v1/audio/speech" && account.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilitySpeech) ||
+			account.IsGrok() && endpoint == "/v1/tts"
 	case "stt":
 		return account.IsGrok() && (endpoint == "/v1/tts" || endpoint == "/v1/stt")
 	case "search":

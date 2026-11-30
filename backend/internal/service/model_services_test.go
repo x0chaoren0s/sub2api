@@ -18,6 +18,18 @@ func (s countedServiceSnapshot) MarshalJSON() ([]byte, error) {
 	return []byte(`{"catalog_model_ids":["en"],"models":{"en":{"id":"en","service_kinds":["tts"],"supported_endpoints":["/v1/audio/speech"]}}}`), nil
 }
 
+func TestModelServiceRowsDecodeSnapshotOncePerAccount(t *testing.T) {
+	calls := 0
+	account := &Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true,
+		Extra: map[string]any{UpstreamModelMetadataExtraKey: countedServiceSnapshot{calls: &calls}}}
+	rows := AccountModelServiceRows(account)
+	require.Len(t, rows, 1)
+	require.Equal(t, "integrated", rows[0].IntegrationStatus)
+	require.Equal(t, 1, calls, "large voice catalogs must not be decoded again for each admission check")
+	_, preserved := account.Extra[UpstreamModelMetadataExtraKey].(countedServiceSnapshot)
+	require.True(t, preserved, "listing must not modify the account's stored snapshot")
+}
+
 func TestUpstreamCatalogRetainsSpecializedServiceMetadata(t *testing.T) {
 	_, metadata, err := extractUpstreamModelCatalog([]byte(`{"data":[
 		{"id":"vendor/embed:free","input_modalities":["text","image"],"output_modalities":["embeddings"],

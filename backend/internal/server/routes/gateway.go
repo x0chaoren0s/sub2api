@@ -37,6 +37,7 @@ func RegisterGatewayRoutes(
 		"/v1/systemone":                   true,
 		"/v1/alpha/search":                true,
 		"/v1/embeddings":                  true,
+		"/v1/audio/speech":                true,
 		"/backend-api/codex/alpha/search": true,
 	}
 	groupBodyLimit := func(c *gin.Context) {
@@ -91,6 +92,16 @@ func RegisterGatewayRoutes(
 	}
 	isOpenAIOnlyEndpointGatewayPlatform := func(c *gin.Context) bool {
 		return getGroupPlatform(c) == service.PlatformOpenAI
+	}
+	speechHandler := func(c *gin.Context) {
+		if !isOpenAIOnlyEndpointGatewayPlatform(c) {
+			service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalFeatureGate)
+			c.JSON(http.StatusNotFound, gin.H{"error": gin.H{
+				"type": "not_found_error", "message": "Speech API is not supported for this platform",
+			}})
+			return
+		}
+		h.OpenAIGateway.Speech(c)
 	}
 	imagesHandler := func(c *gin.Context) {
 		switch getGroupPlatform(c) {
@@ -270,6 +281,7 @@ func RegisterGatewayRoutes(
 			}
 			h.OpenAIGateway.Embeddings(c)
 		})
+		gateway.POST("/audio/speech", speechHandler)
 		gateway.POST("/images/generations", imagesHandler)
 		gateway.POST("/images/edits", imagesHandler)
 		gateway.POST("/images/generations/async", h.AsyncImage.Submit)
@@ -439,6 +451,7 @@ func RegisterGatewayRoutes(
 		}
 		h.OpenAIGateway.Embeddings(c)
 	})
+	rootRoute(http.MethodPost, "/audio/speech", textBodyLimit, speechHandler)
 	rootRoute(http.MethodPost, "/images/generations", bodyLimit, imagesHandler)
 	rootRoute(http.MethodPost, "/images/edits", bodyLimit, imagesHandler)
 	rootRoute(http.MethodPost, "/images/generations/async", bodyLimit, h.AsyncImage.Submit)
@@ -701,6 +714,8 @@ func compositeRouteEndpointForPath(path string) string {
 		return service.CompositeRouteEndpointChatCompletions
 	case strings.Contains(path, "/embeddings"):
 		return service.CompositeRouteEndpointEmbeddings
+	case strings.Contains(path, "/audio/speech"):
+		return service.CompositeRouteEndpointAudioSpeech
 	case strings.Contains(path, "/images/"):
 		return service.CompositeRouteEndpointImages
 	case strings.Contains(path, "/v1beta/"):

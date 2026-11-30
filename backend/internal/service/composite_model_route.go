@@ -18,6 +18,7 @@ const (
 	CompositeRouteEndpointResponses       = "responses"
 	CompositeRouteEndpointChatCompletions = "chat_completions"
 	CompositeRouteEndpointEmbeddings      = "embeddings"
+	CompositeRouteEndpointAudioSpeech     = "audio_speech"
 	CompositeRouteEndpointImages          = "images"
 	CompositeRouteEndpointGemini          = "gemini"
 
@@ -113,6 +114,7 @@ func normalizeCompositeRouteEndpoint(endpoint string) string {
 		CompositeRouteEndpointResponses,
 		CompositeRouteEndpointChatCompletions,
 		CompositeRouteEndpointEmbeddings,
+		CompositeRouteEndpointAudioSpeech,
 		CompositeRouteEndpointImages,
 		CompositeRouteEndpointGemini:
 		return endpoint
@@ -237,6 +239,7 @@ func compositeRouteAvailabilityEndpoints(endpoint string, metadata UpstreamModel
 		return []string{"/v1/chat/completions"}
 	case CompositeRouteEndpointEmbeddings:
 		return []string{"/v1/embeddings"}
+	case CompositeRouteEndpointAudioSpeech:
 		return []string{"/v1/audio/speech"}
 	case CompositeRouteEndpointImages:
 		return []string{"/v1/images", "/v1/images/generations", "/v1/images/edits"}

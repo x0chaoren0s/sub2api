@@ -16,7 +16,7 @@ func TestModelServiceObservationsBatchReadsAccountModelAndEndpoint(t *testing.T)
 	t.Cleanup(func() { _ = db.Close() })
 	repo := &accountRepository{sql: db}
 	at := time.Date(2026, 11, 28, 1, 2, 3, 0, time.FixedZone("UTC+8", 8*3600))
-	mock.ExpectQuery(`(?s)SELECT DISTINCT ON \(account_id, model_id, endpoint\).*usage_logs ul.*ul\.account_id = ANY\(\$1\).*ul\.actual_cost > 0 OR ul\.input_tokens > 0.*ops_error_logs e.*e\.account_id = ANY\(\$1\).*NOT e\.is_count_tokens.*e\.error_phase = 'upstream'.*NOT LIKE 'Recovered upstream error%'`).
+	mock.ExpectQuery(`(?s)SELECT DISTINCT ON \(account_id, model_id, endpoint\).*usage_logs ul.*ul\.account_id = ANY\(\$1\).*ul\.actual_cost > 0 OR ul\.input_tokens > 0.*ul\.upstream_endpoint = '/v1/audio/speech' AND ul\.billing_mode = 'per_request'.*ops_error_logs e.*e\.account_id = ANY\(\$1\).*NOT e\.is_count_tokens.*e\.error_phase = 'upstream'.*NOT LIKE 'Recovered upstream error%'`).
 		WithArgs("{1,2}").
 		WillReturnRows(sqlmock.NewRows([]string{"account_id", "model_id", "endpoint", "status", "at", "message"}).
 			AddRow(1, "embed", "/v1/embeddings", "success", at, "").

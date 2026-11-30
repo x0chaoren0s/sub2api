@@ -24,7 +24,8 @@ FROM (
   WHERE ul.account_id = ANY($1)
     AND (ul.actual_cost > 0 OR ul.input_tokens > 0 OR ul.output_tokens > 0
       OR ul.cache_creation_tokens > 0 OR ul.cache_read_tokens > 0
-      OR ul.image_count > 0 OR ul.video_count > 0)
+      OR ul.image_count > 0 OR ul.video_count > 0
+      OR (ul.upstream_endpoint = '/v1/audio/speech' AND ul.billing_mode = 'per_request'))
   UNION ALL
   SELECT e.account_id,
     COALESCE(NULLIF(BTRIM(e.upstream_model), ''), e.model, '') AS model_id,

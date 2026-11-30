@@ -236,3 +236,53 @@ func TestModelServicesListDefaultsAndOversizedPageStayEmpty(t *testing.T) {
 		}
 	}
 }
+
+func TestModelServicesListUsesSelectedPurposeStatusForMixedModels(t *testing.T) {
+	account := modelServicesTestAccount(1, "mixed-purpose provider", nil)
+	snapshot := account.Extra[service.UpstreamModelMetadataExtraKey].(map[string]any)
+	snapshot["catalog_model_ids"] = []string{"embed"}
+	snapshot["models"] = map[string]any{"embed": map[string]any{
+		"id": "embed", "service_kinds": []string{"embeddings", "tts"},
+		"declared_endpoints":  []string{"/v1/embeddings", "/v1/audio/speech"},
+		"supported_endpoints": []string{"/v1/embeddings", "/v1/audio/speech"},
+	}}
+	r := modelServicesTestRouter(&modelServicesAdminStub{accounts: []service.Account{account}}, nil)
+	for _, tc := range []struct {
+		query      string
+		total      int
+		status     string
+		embeddings int
+		tts        int
+	}{
+		{"service_kind=tts", 1, "integrated", 1, 1},
+		{"service_kind=tts&status=discovered_only", 0, "", 0, 0},
+		{"service_kind=tts&status=integrated", 1, "integrated", 1, 1},
+		{"service_kind=embeddings&status=integrated", 1, "integrated", 1, 1},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/admin/model-services?"+tc.query, nil))
+			require.Equal(t, 200, w.Code, w.Body.String())
+			var payload struct {
+				Data struct {
+					Total int `json:"total"`
+					Items []struct {
+						IntegrationStatus string `json:"integration_status"`
+						BlockingReason    string `json:"blocking_reason"`
+					} `json:"items"`
+					Counts map[string]int `json:"counts"`
+				} `json:"data"`
+			}
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &payload))
+			require.Equal(t, tc.total, payload.Data.Total)
+			require.Equal(t, tc.embeddings, payload.Data.Counts["embeddings"])
+			require.Equal(t, tc.tts, payload.Data.Counts["tts"])
+			if tc.total > 0 {
+				require.Equal(t, tc.status, payload.Data.Items[0].IntegrationStatus)
+				if tc.status == "discovered_only" {
+					require.NotEmpty(t, payload.Data.Items[0].BlockingReason)
+				}
+			}
+		})
+	}
+}

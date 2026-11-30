@@ -30,7 +30,7 @@ func TestPromptAuditGatePrecedesAccountBillingAndUpstreamSideEffects(t *testing.
 		{file: "openai_chat_completions.go", function: "ChatCompletions", auditToken: "checkSecurityAudit"},
 		{file: "openai_images.go", function: "Images", auditToken: "checkSecurityAudit"},
 		{file: "grok_media.go", function: "handleGrokMedia", auditToken: "checkSecurityAudit"},
-		{file: "openai_embeddings.go", function: "Embeddings", auditToken: "checkSecurityAudit"},
+		{file: "openai_embeddings.go", function: "openAIUnary", auditToken: "checkSecurityAudit"},
 		{file: "openai_alpha_search.go", function: "AlphaSearch", auditToken: "checkSecurityAudit"},
 		{file: "image_task_handler.go", function: "Submit", auditToken: "checkSecurityAuditBeforeSubmit"},
 		{file: "batch_image_handler.go", function: "Submit", auditToken: "checkSecurityAuditBeforeSubmit"},
@@ -56,6 +56,17 @@ func TestPromptAuditGatePrecedesAccountBillingAndUpstreamSideEffects(t *testing.
 			}
 			require.True(t, foundSideEffect, "coverage case must contain a downstream side effect")
 		})
+	}
+}
+
+func TestSpeechAndEmbeddingsUseAuditedUnaryLifecycle(t *testing.T) {
+	for _, entry := range []struct{ name, call string }{
+		{"Embeddings", "h.openAIUnary(c, false)"},
+		{"Speech", "h.openAIUnary(c, true)"},
+	} {
+		body := stripGoComments(goFunctionSource(t, "openai_embeddings.go", entry.name))
+		require.Contains(t, body, entry.call)
+		require.NotContains(t, body, ".Forward")
 	}
 }
 

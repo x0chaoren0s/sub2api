@@ -343,6 +343,25 @@ func TestOpenAIGatewayServiceRecordUsage_ZeroUsageStillWritesUsageLog(t *testing
 	require.Zero(t, billingRepo.lastCmd.AccountQuotaCost)
 }
 
+func TestOpenAIGatewayServiceRecordUsage_FreeSpeechPersistsSuccessWithoutTokens(t *testing.T) {
+	usageRepo := &openAIRecordUsageLogRepoStub{inserted: true}
+	svc := newOpenAIRecordUsageServiceWithBillingRepoForTest(usageRepo,
+		&openAIRecordUsageBillingRepoStub{result: &UsageBillingApplyResult{Applied: true}},
+		&openAIRecordUsageUserRepoStub{}, &openAIRecordUsageSubRepoStub{}, nil)
+	err := svc.RecordUsage(context.Background(), &OpenAIRecordUsageInput{
+		Result: &OpenAIForwardResult{RequestID: "free_speech", Model: "en",
+			UpstreamModel: "en", AudioUsage: &AudioUsage{Mode: "tts", DurationOrUnits: 5.0 / 1e6}},
+		APIKey: &APIKey{ID: 1, Group: &Group{RateMultiplier: 1}},
+		User:   &User{ID: 2}, Account: &Account{ID: 3, Type: AccountTypeAPIKey},
+		InboundEndpoint: "/v1/audio/speech", UpstreamEndpoint: "/v1/audio/speech",
+	})
+	require.NoError(t, err)
+	require.NotNil(t, usageRepo.lastLog)
+	require.Equal(t, string(BillingModePerRequest), *usageRepo.lastLog.BillingMode)
+	require.Zero(t, usageRepo.lastLog.InputTokens)
+	require.Zero(t, usageRepo.lastLog.OutputTokens)
+}
+
 func TestOpenAIGatewayServiceRecordUsage_MissingPricingRecordsZeroCostUsageLog(t *testing.T) {
 	usageRepo := &openAIRecordUsageLogRepoStub{inserted: true}
 	billingRepo := &openAIRecordUsageBillingRepoStub{result: &UsageBillingApplyResult{Applied: true}}
