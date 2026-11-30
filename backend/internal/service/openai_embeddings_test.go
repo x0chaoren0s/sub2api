@@ -44,7 +44,10 @@ func TestForwardEmbeddings_APIKeyPassthroughRecordsUsageAndBatchInput(t *testing
 		"model":"nowledge-embedding",
 		"input":["hello","world"],
 		"encoding_format":"float",
-		"dimensions":256
+		"dimensions":256,
+		"input_type":"document",
+		"user":"synthetic-test",
+		"provider":{"sort":"price"}
 	}`)
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
@@ -103,6 +106,9 @@ func TestForwardEmbeddings_APIKeyPassthroughRecordsUsageAndBatchInput(t *testing
 	require.Equal(t, "world", gjson.GetBytes(upstream.lastBody, "input.1").String())
 	require.Equal(t, "float", gjson.GetBytes(upstream.lastBody, "encoding_format").String())
 	require.Equal(t, int64(256), gjson.GetBytes(upstream.lastBody, "dimensions").Int())
+	require.Equal(t, "document", gjson.GetBytes(upstream.lastBody, "input_type").String())
+	require.Equal(t, "synthetic-test", gjson.GetBytes(upstream.lastBody, "user").String())
+	require.Equal(t, "price", gjson.GetBytes(upstream.lastBody, "provider.sort").String())
 }
 
 func TestForwardEmbeddings_AccessStateUsesTypedFailover(t *testing.T) {
@@ -185,4 +191,185 @@ func TestForwardEmbeddings_NonAccessFailoverKeepsLegacyShape(t *testing.T) {
 	require.Empty(t, failoverErr.ClientMessage)
 	require.Nil(t, failoverErr.ResponseHeaders)
 	require.False(t, c.Writer.Written())
+}
+
+func forwardEmbeddingsValidationFixture(t *testing.T, requestBody, responseBody string, status int, cfg *config.Config) (*httptest.ResponseRecorder, *OpenAIForwardResult, error) {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/embeddings", strings.NewReader(requestBody))
+	upstream := &httpUpstreamRecorder{resp: &http.Response{
+		StatusCode: status,
+		Header: http.Header{
+			"Content-Type":   []string{"application/json"},
+			"X-Request-Id":   []string{"emb-validation"},
+			"Retry-After":    []string{"17"},
+			"X-Upstream-Key": []string{"must-not-leak"},
+		},
+		Body: io.NopCloser(strings.NewReader(responseBody)),
+	}}
+	if cfg == nil {
+		cfg = &config.Config{}
+	}
+	svc := &OpenAIGatewayService{cfg: cfg, httpUpstream: upstream}
+	account := &Account{
+		ID: 45, Platform: PlatformOpenAI, Type: AccountTypeAPIKey,
+		Credentials: map[string]any{"api_key": "sk-test"},
+	}
+	result, err := svc.ForwardEmbeddings(context.Background(), c, account, []byte(requestBody), "")
+	return rec, result, err
+}
+
+func TestForwardEmbeddings_RejectsInvalidSuccessBeforeUsage(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		body string
+	}{
+		{"empty body", ""},
+		{"malformed JSON", `{"data":[`},
+		{"nonobject JSON", `[{"embedding":[0.1]}]`},
+		{"missing data", `{"usage":{"prompt_tokens":999}}`},
+		{"empty data", `{"data":[],"usage":{"prompt_tokens":999}}`},
+		{"null data", `{"data":null}`},
+		{"nonarray data", `{"data":{"embedding":[0.1]}}`},
+		{"missing embedding", `{"data":[{"index":0}]}`},
+		{"empty vector", `{"data":[{"embedding":[]}]}`},
+		{"null vector", `{"data":[{"embedding":null}]}`},
+		{"string coordinate", `{"data":[{"embedding":[0.1,"0.2"]}]}`},
+		{"null coordinate", `{"data":[{"embedding":[0.1,null]}]}`},
+		{"nonfinite coordinate", `{"data":[{"embedding":[1e999]}]}`},
+		{"invalid base64", `{"data":[{"embedding":"not base64!"}]}`},
+		{"noncanonical base64", `{"data":[{"embedding":"AB=="}]}`},
+		{"unpadded base64", `{"data":[{"embedding":"YQ"}]}`},
+		{"empty base64", `{"data":[{"embedding":""}]}`},
+		{"missing batch result", `{"data":[{"embedding":[0.1]}]}`},
+		{"extra batch result", `{"data":[{"embedding":[0.1]},{"embedding":[0.2]},{"embedding":[0.3]}]}`},
+		{"missing token batch result", `{"data":[{"embedding":[0.1]}]}`},
+		{"missing contextual chunk", `{"data":[{"embedding":[0.1]},{"embedding":[0.2]}]}`},
+		{"broken contextual chunk", `{"data":[{"embedding":[0.1]},{"embedding":[]},{"embedding":[0.3]}]}`},
+		{"wrong contextual document counts", `{"data":[{"document_index":0,"embedding":[0.1]},{"document_index":0,"embedding":[0.2]},{"document_index":0,"embedding":[0.3]}]}`},
+		{"negative index", `{"data":[{"index":-1,"embedding":[0.1]}]}`},
+		{"out of range index", `{"data":[{"index":1,"embedding":[0.1]}]}`},
+		{"fractional index", `{"data":[{"index":0.5,"embedding":[0.1]}]}`},
+		{"string index", `{"data":[{"index":"0","embedding":[0.1]}]}`},
+		{"duplicate batch index", `{"data":[{"index":0,"embedding":[0.1]},{"index":0,"embedding":[0.2]}]}`},
+		{"duplicate contextual index", `{"data":[{"document_index":0,"index":0,"embedding":[0.1]},{"document_index":0,"index":0,"embedding":[0.2]},{"document_index":1,"index":0,"embedding":[0.3]}]}`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			request := `{"model":"embed","input":"hello"}`
+			switch test.name {
+			case "missing batch result", "extra batch result", "duplicate batch index":
+				request = `{"model":"embed","input":["hello","world"]}`
+			case "missing token batch result":
+				request = `{"model":"embed","input":[[1,2],[3]]}`
+			case "missing contextual chunk", "broken contextual chunk", "wrong contextual document counts", "duplicate contextual index":
+				request = `{"model":"embed","input":[["chunk1","chunk2"],["chunk3"]],"input_type":"document"}`
+			}
+			rec, result, err := forwardEmbeddingsValidationFixture(t, request, test.body, http.StatusOK, nil)
+			require.Error(t, err, "invalid upstream output must not become a billable success")
+			require.Nil(t, result)
+			require.Equal(t, http.StatusBadGateway, rec.Code)
+			require.True(t, gjson.Get(rec.Body.String(), "error.message").Exists())
+			require.NotContains(t, rec.Body.String(), `"prompt_tokens":999`)
+		})
+	}
+}
+
+func TestForwardEmbeddings_HTTP200BusinessErrorPreservesStatusBodyAndRetryAfter(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		body   string
+		status int
+	}{
+		{"numeric error code", `{"error":{"code":429,"message":"rate limited"},"usage":{"prompt_tokens":999}}`, 429},
+		{"integral decimal error code", `{"error":{"code":429.0,"message":"rate limited"}}`, 429},
+		{"exponent error code", `{"error":{"code":4.29e2,"message":"rate limited"}}`, 429},
+		{"string error code", `{"error":{"code":"422","message":"invalid dimensions"}}`, 422},
+		{"nested status", `{"error":{"status":503,"code":"capacity","message":"try again"}}`, 503},
+		{"nested status code", `{"error":{"status_code":400,"message":"invalid input"}}`, 400},
+		{"top level status without code", `{"status":403,"message":"access denied"}`, 403},
+		{"top level status", `{"code":"AIError","status":504,"message":"timed out"}`, 504},
+		{"top level code", `{"code":409,"message":"conflict"}`, 409},
+		{"unmapped business code", `{"code":"AIError","message":"AI服务异常"}`, 502},
+		{"out of range code", `{"error":{"code":2001,"message":"upstream failure"}}`, 502},
+		{"fractional code", `{"error":{"code":429.5,"message":"upstream failure"}}`, 502},
+		{"untyped error", `{"error":{"message":"upstream failure"}}`, 502},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			rec, result, err := forwardEmbeddingsValidationFixture(t, `{"model":"embed","input":"hello"}`, test.body, http.StatusOK, nil)
+			require.Error(t, err)
+			require.Nil(t, result, "business errors cannot return successful usage")
+			require.Equal(t, test.status, rec.Code)
+			require.Equal(t, test.body, rec.Body.String())
+			require.Equal(t, "17", rec.Header().Get("Retry-After"))
+			require.Equal(t, "emb-validation", rec.Header().Get("X-Request-Id"))
+			require.Empty(t, rec.Header().Get("X-Upstream-Key"))
+		})
+	}
+}
+
+func TestForwardEmbeddings_ValidVectorsPreserveExactBody(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		input string
+		data  string
+	}{
+		{"numeric zero without index", `"hello"`, `[{"embedding":[0,0.2,-1]}]`},
+		{"base64 without index", `"hello"`, `[{"embedding":"AACAPwAAAEA="}]`},
+		{"batch optional indices", `["hello","world"]`, `[{"embedding":[0.1]},{"index":1,"embedding":[0.2]}]`},
+		{"single token array", `[1,2,3]`, `[{"embedding":[0.1]}]`},
+		{"token batch", `[[1,2],[3]]`, `[{"embedding":[0.1]},{"embedding":[0.2]}]`},
+		{"contextual chunks", `[["chunk1","chunk2"],["chunk3"]]`, `[{"embedding":[0.1]},{"embedding":[0.2]},{"embedding":[0.3]}]`},
+		{"contextual document indices", `[["chunk1","chunk2"],["chunk3"]]`, `[{"document_index":0,"index":0,"embedding":[0.1]},{"document_index":0,"index":1,"embedding":[0.2]},{"document_index":1,"index":0,"embedding":[0.3]}]`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			response := "{\n \"code\":0,\"message\":\"Success\",\"data\":" + test.data + `,"usage":{"prompt_tokens":11,"total_tokens":11}}`
+			rec, result, err := forwardEmbeddingsValidationFixture(t, `{"model":"embed","input":`+test.input+`}`, response, http.StatusOK, nil)
+			require.NoError(t, err)
+			require.NotNil(t, result)
+			require.Equal(t, 11, result.Usage.InputTokens)
+			require.Equal(t, http.StatusOK, rec.Code)
+			require.Equal(t, response, rec.Body.String())
+			require.Equal(t, "emb-validation", rec.Header().Get("X-Request-Id"))
+			require.Empty(t, rec.Header().Get("X-Upstream-Key"))
+		})
+	}
+}
+
+func TestForwardEmbeddings_ConfiguredResponseLimitStillApplies(t *testing.T) {
+	response := `{"data":[{"embedding":[0.1,0.2]}],"usage":{"prompt_tokens":11}}`
+	for _, test := range []struct {
+		name  string
+		limit int64
+	}{
+		{"at limit", int64(len(response))},
+		{"over limit", int64(len(response) - 1)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			cfg := &config.Config{}
+			cfg.Gateway.UpstreamResponseReadMaxBytes = test.limit
+			rec, result, err := forwardEmbeddingsValidationFixture(t, `{"model":"embed","input":"hello"}`, response, http.StatusOK, cfg)
+			if test.limit == int64(len(response)) {
+				require.NoError(t, err)
+				require.NotNil(t, result)
+				require.Equal(t, response, rec.Body.String())
+				return
+			}
+			require.ErrorIs(t, err, ErrUpstreamResponseBodyTooLarge)
+			require.Nil(t, result)
+			require.Equal(t, http.StatusBadGateway, rec.Code)
+			require.Contains(t, rec.Body.String(), "Upstream response too large")
+		})
+	}
+}
+
+func TestForwardEmbeddings_NonFailoverHTTPErrorPreservesResponse(t *testing.T) {
+	body := `{"error":{"code":"invalid_input","message":"input rejected"}}`
+	rec, result, err := forwardEmbeddingsValidationFixture(t, `{"model":"embed","input":"hello"}`, body, http.StatusUnprocessableEntity, nil)
+	require.Error(t, err)
+	require.Nil(t, result)
+	require.Equal(t, http.StatusUnprocessableEntity, rec.Code)
+	require.Equal(t, body, rec.Body.String())
+	require.Equal(t, "17", rec.Header().Get("Retry-After"))
 }

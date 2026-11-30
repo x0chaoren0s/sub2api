@@ -3,10 +3,13 @@ package service
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -164,6 +167,21 @@ func (s *OpenAIGatewayService) ForwardEmbeddings(
 		return nil, fmt.Errorf("read upstream body: %w", err)
 	}
 
+	if status, failed := openAIEmbeddingsBusinessErrorStatus(respBody); failed {
+		message := firstNonEmptyString(extractOpenAISSEErrorMessage(respBody), "Upstream embeddings request failed")
+		recordOpenAIEmbeddingsResponseError(c, account, resp, status, message)
+		errorResponse := *resp
+		errorResponse.StatusCode = status
+		writeOpenAIEmbeddingsUpstreamResponse(c, &errorResponse, respBody, s.responseHeaderFilter)
+		return nil, fmt.Errorf("upstream embeddings request failed: %s", message)
+	}
+	if err := validateOpenAIEmbeddingsResponse(body, respBody); err != nil {
+		recordOpenAIEmbeddingsResponseError(c, account, resp, http.StatusBadGateway, err.Error())
+		responseheaders.WriteFilteredHeaders(c.Writer.Header(), resp.Header, s.responseHeaderFilter)
+		writeOpenAIEmbeddingsError(c, http.StatusBadGateway, "upstream_error", err.Error())
+		return nil, err
+	}
+
 	writeOpenAIEmbeddingsUpstreamResponse(c, resp, respBody, s.responseHeaderFilter)
 
 	return &OpenAIForwardResult{
@@ -176,6 +194,169 @@ func (s *OpenAIGatewayService) ForwardEmbeddings(
 		Stream:          false,
 		Duration:        time.Since(startTime),
 	}, nil
+}
+
+// Reuse the compatible-protocol business-error detector, while retaining every
+// explicit HTTP error status instead of applying chat-specific semantic guesses.
+func openAIEmbeddingsBusinessErrorStatus(body []byte) (int, bool) {
+	if !gjson.ValidBytes(body) || !gjson.ParseBytes(body).IsObject() {
+		return 0, false
+	}
+	businessError := isCCUpstreamErrorPayload(body)
+	message := strings.TrimSpace(gjson.GetBytes(body, "message").String())
+	for _, path := range []string{"error.status_code", "error.status", "status_code", "status", "error.code", "code"} {
+		value := gjson.GetBytes(body, path)
+		if value.Type != gjson.Number && value.Type != gjson.String {
+			continue
+		}
+		status, err := strconv.Atoi(strings.TrimSpace(value.String()))
+		if err == nil && status >= 400 && status <= 599 && (businessError || message != "") {
+			return status, true
+		}
+	}
+	if businessError {
+		return http.StatusBadGateway, true
+	}
+	return 0, false
+}
+
+func validateOpenAIEmbeddingsResponse(requestBody, responseBody []byte) error {
+	if !gjson.ValidBytes(responseBody) || !gjson.ParseBytes(responseBody).IsObject() {
+		return errors.New("Invalid JSON in upstream embeddings response")
+	}
+	data := gjson.GetBytes(responseBody, "data")
+	if !data.IsArray() || len(data.Array()) == 0 {
+		return errors.New("Upstream embeddings response has no embeddings")
+	}
+	items := data.Array()
+	count, documentCounts, known := openAIEmbeddingsInputCounts(gjson.GetBytes(requestBody, "input"))
+	if known && len(items) != count {
+		return fmt.Errorf("Upstream embeddings response count does not match input: got %d, want %d", len(items), count)
+	}
+
+	seenDocuments := make([]int, len(documentCounts))
+	seenIndices := make(map[string]bool)
+	allDocumentIndices := len(documentCounts) > 0
+	for _, item := range items {
+		if !item.IsObject() {
+			return errors.New("Invalid item in upstream embeddings response")
+		}
+		vector := item.Get("embedding")
+		switch {
+		case vector.IsArray():
+			coordinates := vector.Array()
+			if len(coordinates) == 0 {
+				return errors.New("Upstream embeddings response has an empty vector")
+			}
+			for _, coordinate := range coordinates {
+				if coordinate.Type != gjson.Number || math.IsNaN(coordinate.Float()) || math.IsInf(coordinate.Float(), 0) {
+					return errors.New("Upstream embeddings response has an invalid vector coordinate")
+				}
+			}
+		case vector.Type == gjson.String:
+			decoded, err := base64.StdEncoding.Strict().DecodeString(vector.String())
+			if err != nil || len(decoded) == 0 || base64.StdEncoding.EncodeToString(decoded) != vector.String() {
+				return errors.New("Upstream embeddings response has an invalid base64 vector")
+			}
+		default:
+			return errors.New("Upstream embeddings response has an invalid vector")
+		}
+		documentKey := ""
+		if len(documentCounts) > 0 {
+			documentIndex := item.Get("document_index")
+			if !documentIndex.Exists() {
+				allDocumentIndices = false
+			} else {
+				if documentIndex.Type != gjson.Number || documentIndex.Float() != float64(documentIndex.Int()) || documentIndex.Int() < 0 || documentIndex.Int() >= int64(len(documentCounts)) {
+					return errors.New("Upstream embeddings response has an invalid document index")
+				}
+				seenDocuments[documentIndex.Int()]++
+				documentKey = strconv.FormatInt(documentIndex.Int(), 10)
+			}
+		}
+		if index := item.Get("index"); index.Exists() {
+			if index.Type != gjson.Number || index.Float() != float64(index.Int()) || index.Int() < 0 || index.Int() >= int64(len(items)) {
+				return errors.New("Upstream embeddings response has an invalid index")
+			}
+			key := documentKey + ":" + strconv.FormatInt(index.Int(), 10)
+			if seenIndices[key] {
+				return errors.New("Upstream embeddings response has duplicate indices")
+			}
+			seenIndices[key] = true
+		}
+	}
+	if allDocumentIndices {
+		for index, expected := range documentCounts {
+			if seenDocuments[index] != expected {
+				return errors.New("Upstream embeddings response count does not match document chunks")
+			}
+		}
+	}
+	return nil
+}
+
+// Unknown multimodal shapes retain upstream compatibility. Standard text/token
+// inputs and contextual text documents have deterministic result cardinality.
+func openAIEmbeddingsInputCounts(input gjson.Result) (int, []int, bool) {
+	if input.Type == gjson.String {
+		return 1, nil, true
+	}
+	if !input.IsArray() {
+		return 0, nil, false
+	}
+	items := input.Array()
+	if len(items) == 0 {
+		return 0, nil, true
+	}
+	firstType := items[0].Type
+	if firstType == gjson.String || firstType == gjson.Number {
+		for _, item := range items {
+			if item.Type != firstType {
+				return 0, nil, false
+			}
+		}
+		if firstType == gjson.Number {
+			return 1, nil, true
+		}
+		return len(items), nil, true
+	}
+	allStrings, allNumbers := true, true
+	documentCounts := make([]int, len(items))
+	totalChunks := 0
+	for index, item := range items {
+		if !item.IsArray() {
+			return 0, nil, false
+		}
+		chunks := item.Array()
+		documentCounts[index] = len(chunks)
+		totalChunks += len(chunks)
+		for _, chunk := range chunks {
+			allStrings = allStrings && chunk.Type == gjson.String
+			allNumbers = allNumbers && chunk.Type == gjson.Number
+		}
+	}
+	if allStrings {
+		return totalChunks, documentCounts, true
+	}
+	if allNumbers {
+		return len(items), nil, true
+	}
+	return 0, nil, false
+}
+
+func recordOpenAIEmbeddingsResponseError(c *gin.Context, account *Account, resp *http.Response, status int, message string) {
+	setOpsUpstreamError(c, status, message, "")
+	appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+		ProxyID:            opsUpstreamProxyID(account),
+		ProxyName:          opsUpstreamProxyName(account),
+		Platform:           account.Platform,
+		AccountID:          account.ID,
+		AccountName:        account.Name,
+		UpstreamStatusCode: status,
+		UpstreamRequestID:  resp.Header.Get("x-request-id"),
+		Kind:               "invalid_response",
+		Message:            message,
+	})
 }
 
 func writeOpenAIEmbeddingsUpstreamResponse(c *gin.Context, resp *http.Response, body []byte, filter *responseheaders.CompiledHeaderFilter) {
