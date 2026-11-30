@@ -47,6 +47,7 @@ func RegisterAdminRoutes(
 
 		// 账号管理
 		registerAccountRoutes(admin, h, stepUpAuth)
+		admin.GET("/model-services", h.Admin.Account.ListModelServices)
 
 		// 公告管理
 		registerAnnouncementRoutes(admin, h)

@@ -33,6 +33,8 @@
         </button>
       </div>
 
+      <p class="text-xs text-gray-500 dark:text-gray-400">{{ t('admin.modelServices.metadataStatusHint') }}</p>
+
       <div v-if="loading" class="flex items-center justify-center py-12">
         <LoadingSpinner />
       </div>
@@ -57,9 +59,11 @@
             <thead class="sticky top-0 bg-gray-50 dark:bg-dark-800">
               <tr class="text-left text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
                 <th class="px-4 py-3">{{ t('admin.accounts.modelCapabilities.model') }}</th>
+                <th class="whitespace-nowrap px-4 py-3">{{ t('admin.modelServices.purpose') }} / {{ t('admin.modelServices.status') }}</th>
                 <th class="whitespace-nowrap px-4 py-3">{{ t('admin.accounts.modelCapabilities.multiplier') }}</th>
                 <th class="whitespace-nowrap px-4 py-3">{{ t('admin.accounts.modelCapabilities.reasoningLevels') }}</th>
                 <th class="whitespace-nowrap px-4 py-3">{{ t('admin.accounts.modelCapabilities.inputTypes') }}</th>
+                <th class="whitespace-nowrap px-4 py-3">{{ t('admin.modelServices.output') }}</th>
                 <th class="whitespace-nowrap px-4 py-3">{{ t('admin.accounts.modelCapabilities.context') }}</th>
               </tr>
             </thead>
@@ -72,6 +76,27 @@
                   </div>
                   <div v-if="row.upstreamId" class="mt-0.5 text-xs text-gray-400">
                     {{ t('admin.accounts.modelCapabilities.mapsTo', { model: row.upstreamId }) }}
+                  </div>
+                </td>
+                <td class="px-4 py-3">
+                  <div class="flex flex-wrap gap-1.5">
+                    <span v-for="kind in row.serviceKinds" :key="kind" class="rounded-md bg-gray-100 px-2 py-0.5 text-xs text-gray-700 dark:bg-dark-700 dark:text-gray-300">
+                      {{ serviceKindLabel(kind) }}
+                    </span>
+                  </div>
+                  <div class="mt-2 text-xs" :class="row.integrationStatus === 'integrated' ? 'text-teal-700 dark:text-teal-300' : 'text-gray-500 dark:text-gray-400'">
+                    {{ t(`admin.modelServices.${row.integrationStatus}`) }}
+                  </div>
+                  <p v-if="row.blockingReason" class="mt-1 text-xs text-gray-500">
+                    {{ te(`admin.modelServices.blocking.${row.blockingReason}`) ? t(`admin.modelServices.blocking.${row.blockingReason}`) : row.blockingReason }}
+                  </p>
+                  <div v-if="row.declaredEndpoints?.length" class="mt-2 text-xs text-gray-500">
+                    {{ t('admin.modelServices.declaredEndpoints') }}
+                    <div v-for="endpoint in row.declaredEndpoints" :key="endpoint" class="mt-1 break-all">{{ endpoint }}</div>
+                  </div>
+                  <div v-if="row.supportedEndpoints?.length" class="mt-2 text-xs text-gray-500">
+                    {{ t('admin.modelServices.supportedEndpoints') }}
+                    <div v-for="endpoint in row.supportedEndpoints" :key="endpoint" class="mt-1 break-all">{{ endpoint }}</div>
                   </div>
                 </td>
                 <td class="whitespace-nowrap px-4 py-3">
@@ -127,6 +152,16 @@
                     </span>
                     <span v-if="!row.inputModalities.length" class="text-xs text-gray-500 dark:text-gray-400">
                       {{ t('admin.accounts.modelCapabilities.undeclared') }}
+                    </span>
+                  </div>
+                </td>
+                <td class="px-4 py-3">
+                  <div class="flex flex-wrap gap-1.5">
+                    <span v-for="modality in row.outputModalities" :key="modality" class="rounded-md bg-sky-100 px-2 py-0.5 text-xs text-sky-700 dark:bg-sky-500/20 dark:text-sky-300">
+                      {{ modalityLabel(modality) }}
+                    </span>
+                    <span v-if="!row.outputModalities.length" class="text-xs text-gray-500 dark:text-gray-400">
+                      {{ t('admin.modelServices.undeclared') }}
                     </span>
                   </div>
                 </td>
@@ -192,11 +227,13 @@ import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import { Icon } from '@/components/icons'
 import { adminAPI } from '@/api/admin'
 import type { Account } from '@/types'
+import type { ModelServiceRow } from '@/api/admin/modelServices'
 import { useAppStore } from '@/stores/app'
 import { extractApiErrorMessage } from '@/utils/apiError'
 import { formatCompactNumber, formatDateTime } from '@/utils/format'
 import {
   buildAccountModelCapabilityRows,
+  buildAccountModelServiceCapabilityRows,
   parseUpstreamModelMetadataSnapshot,
   type AccountModelCapabilityRow
 } from '@/utils/accountModelCapabilities'
@@ -211,7 +248,7 @@ const emit = defineEmits<{
   updated: [account: Account]
 }>()
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 const appStore = useAppStore()
 
 const loading = ref(false)
@@ -236,8 +273,12 @@ const formatSyncedAt = (value: string) => {
 
 const modalityLabel = (modality: string) => {
   const key = `admin.accounts.modelCapabilities.modality.${modality}`
-  const translated = t(key)
-  return translated === key ? modality : translated
+  return te(key) ? t(key) : modality
+}
+
+const serviceKindLabel = (kind: string) => {
+  const key = `admin.modelServices.kinds.${kind}`
+  return te(key) ? t(key) : kind
 }
 
 const applyAccount = (account: Account) => {
@@ -248,6 +289,21 @@ const applyAccount = (account: Account) => {
   })
 }
 
+const loadServiceRows = async (account: Account) => {
+  const services: ModelServiceRow[] = []
+  let total = 0
+  for (let page = 1; ; page++) {
+    const result = await adminAPI.modelServices.list({ account_id: account.id, page, page_size: 200 })
+    services.push(...result.items)
+    total = result.total
+    if (services.length >= total || result.items.length === 0) break
+  }
+  if (!props.show || props.account?.id !== account.id) return
+  rows.value = buildAccountModelServiceCapabilityRows(
+    account.credentials as Record<string, unknown> | undefined, services
+  )
+}
+
 const loadDetail = async () => {
   if (!props.account) return
   loading.value = true
@@ -255,6 +311,7 @@ const loadDetail = async () => {
   try {
     const account = await adminAPI.accounts.getById(props.account.id)
     applyAccount(account)
+    await loadServiceRows(account)
   } catch (err) {
     error.value = extractApiErrorMessage(err, t('admin.accounts.modelCapabilities.loadFailed'))
     rows.value = []
@@ -272,6 +329,7 @@ const syncCapabilities = async () => {
     const result = await adminAPI.accounts.syncUpstreamModels(props.account.id)
     const account = await adminAPI.accounts.getById(props.account.id)
     applyAccount(account)
+    await loadServiceRows(account)
     emit('updated', account)
 
     appStore.showSuccess(

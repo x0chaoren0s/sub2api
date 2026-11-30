@@ -1,4 +1,5 @@
 import type { UpstreamModelMetadata } from '@/api/admin/accounts'
+import type { ModelServiceRow } from '@/api/admin/modelServices'
 
 export interface UpstreamModelMetadataSnapshot {
   source?: string
@@ -214,4 +215,28 @@ export function buildAccountModelCapabilityRows(account: {
   }
 
   return [...rows.values()].sort((a, b) => a.id.localeCompare(b.id))
+}
+
+/** Use the server's derived native capabilities and admission status in account details too. */
+export function buildAccountModelServiceCapabilityRows(
+  credentials: Record<string, unknown> | undefined,
+  services: ModelServiceRow[]
+): AccountModelCapabilityRow[] {
+  const models = Object.fromEntries(services.filter(row => row.model_id).map(row => [row.model_id, {
+    ...row.metadata,
+    service_kinds: row.service_kinds ?? [],
+    input_modalities: row.input_modalities ?? [],
+    output_modalities: row.output_modalities ?? [],
+    declared_endpoints: row.declared_endpoints ?? undefined,
+    supported_endpoints: row.supported_endpoints ?? undefined,
+    classification_source: row.classification_source,
+  }]))
+  const states = new Map(services.map(row => [row.model_id, row]))
+  return buildAccountModelCapabilityRows({
+    credentials,
+    extra: { upstream_model_metadata: { models, catalog_model_ids: Object.keys(models) } }
+  }).map(row => {
+    const state = states.get(row.upstreamId || row.id)
+    return { ...row, integrationStatus: state?.integration_status ?? row.integrationStatus, blockingReason: state?.blocking_reason }
+  })
 }

@@ -1,10 +1,25 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildAccountModelCapabilityRows,
+  buildAccountModelServiceCapabilityRows,
   parseUpstreamModelMetadataSnapshot
 } from '../accountModelCapabilities'
 
 describe('accountModelCapabilities', () => {
+  it('keeps server-derived native image capabilities and account restrictions in account details', () => {
+    const rows = buildAccountModelServiceCapabilityRows({ model_mapping: { image: 'native-image' } }, [{
+      account_id: 1, account_name: 'Codex', platform: 'openai', model_id: 'native-image',
+      service_kinds: ['images'], input_modalities: ['text', 'image'], output_modalities: ['image'],
+      declared_endpoints: ['/v1/images/generations'], supported_endpoints: ['/v1/images/generations'],
+      classification_source: 'native_adapter', integration_status: 'discovered_only',
+      blocking_reason: 'model_not_allowed', metadata: { id: 'native-image' }
+    }])
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({
+      id: 'image', upstreamId: 'native-image', serviceKinds: ['images'],
+      integrationStatus: 'discovered_only', blockingReason: 'model_not_allowed'
+    })
+  })
   it('preserves omitted versus empty endpoints and authoritative empty catalogs', () => {
     const snapshot = parseUpstreamModelMetadataSnapshot({
       upstream_model_metadata: {

@@ -133,6 +133,44 @@ func TestFreshEndpointRevocationDoesNotResurrectPreviousSupport(t *testing.T) {
 	require.Contains(t, string(encoded), `"supported_endpoints":[]`)
 }
 
+func TestModelServiceRowsReportPerPurposeIntegrationAndUnknowns(t *testing.T) {
+	account := &Account{ID: 7, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true,
+		Credentials: map[string]any{"openai_capabilities": []any{"chat_completions", "embeddings"}}}
+	account.SetUpstreamModelMetadataSnapshot(UpstreamModelMetadataSnapshot{
+		Models: map[string]UpstreamModelMetadata{
+			"multi": {ID: "multi", ServiceKinds: []string{"embeddings", "tts"},
+				DeclaredEndpoints: []string{"/v1/embeddings", "/v1/audio/speech"}, SupportedEndpoints: []string{"/v1/embeddings"}},
+			"id-only": {ID: "id-only"},
+		},
+	})
+	rows := AccountModelServiceRows(account)
+	require.Len(t, rows, 2)
+	require.Equal(t, "id-only", rows[0].ModelID)
+	require.Equal(t, []string{"unknown"}, rows[0].ServiceKinds, "missing information must remain undeclared")
+	data, err := json.Marshal(rows[1])
+	require.NoError(t, err)
+	var row map[string]any
+	require.NoError(t, json.Unmarshal(data, &row))
+	statuses, ok := row["service_statuses"].(map[string]any)
+	require.True(t, ok, "each purpose must carry its own integration state")
+	require.Equal(t, "integrated", statuses["embeddings"].(map[string]any)["integration_status"])
+	require.Equal(t, "discovered_only", statuses["tts"].(map[string]any)["integration_status"])
+}
+
+func TestNativeModelServiceRowsRespectAccountDisabledState(t *testing.T) {
+	rows := AccountModelServiceRows(&Account{ID: 8, Platform: PlatformGrok, Type: AccountTypeAPIKey, Status: StatusDisabled})
+	require.NotEmpty(t, rows)
+	nativeCount := 0
+	for _, row := range rows {
+		if row.ModelID != "" {
+			continue
+		}
+		nativeCount++
+		require.Equal(t, "account_disabled", row.BlockingReason)
+	}
+	require.Equal(t, 3, nativeCount)
+}
+
 func TestUpstreamCatalogOAuthRequestUsesCapturedCredentialIdentity(t *testing.T) {
 	parentID := int64(11)
 	shadow := &Account{ID: 12, ParentAccountID: &parentID, Platform: PlatformOpenAI, Type: AccountTypeOAuth}

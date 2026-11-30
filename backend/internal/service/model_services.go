@@ -3,6 +3,7 @@ package service
 import (
 	"encoding/json"
 	"slices"
+	"sort"
 	"strings"
 )
 
@@ -168,6 +169,51 @@ func ModelSupportsEndpoint(account *Account, model, endpoint string) bool {
 	return len(kinds) == 0 || (kind != "" && slices.Contains(kinds, kind))
 }
 
+type ModelServiceRow struct {
+	AccountID            int64                              `json:"account_id"`
+	AccountName          string                             `json:"account_name"`
+	Platform             string                             `json:"platform"`
+	ModelID              string                             `json:"model_id"`
+	ServiceKinds         []string                           `json:"service_kinds"`
+	InputModalities      []string                           `json:"input_modalities"`
+	OutputModalities     []string                           `json:"output_modalities"`
+	DeclaredEndpoints    []string                           `json:"declared_endpoints,omitempty"`
+	SupportedEndpoints   []string                           `json:"supported_endpoints"`
+	ClassificationSource string                             `json:"classification_source"`
+	IntegrationStatus    string                             `json:"integration_status"`
+	BlockingReason       string                             `json:"blocking_reason,omitempty"`
+	ServiceStatuses      map[string]ModelServiceIntegration `json:"service_statuses"`
+	SyncedAt             string                             `json:"synced_at,omitempty"`
+	Metadata             UpstreamModelMetadata              `json:"metadata"`
+}
+
+type ModelServiceIntegration struct {
+	IntegrationStatus string `json:"integration_status"`
+	BlockingReason    string `json:"blocking_reason,omitempty"`
+}
+
+func modelServiceIntegration(account *Account, kind string, endpoints []string, model string, native bool) ModelServiceIntegration {
+	state := ModelServiceIntegration{IntegrationStatus: "discovered_only", BlockingReason: "endpoint_not_integrated"}
+	if model != "" && !account.IsModelSupported(model) {
+		state.BlockingReason = "model_not_allowed"
+		return state
+	}
+	for _, endpoint := range endpoints {
+		if endpointModelServiceKind(endpoint) != kind {
+			continue
+		}
+		if modelServiceEndpointIntegrated(account, kind, normalizeModelServiceEndpoint(endpoint)) &&
+			(native || ModelSupportsEndpoint(account, model, endpoint)) {
+			state.IntegrationStatus, state.BlockingReason = "integrated", ""
+			break
+		}
+	}
+	if state.IntegrationStatus == "integrated" && (account.Status != StatusActive || !account.Schedulable) {
+		state.BlockingReason = "account_disabled"
+	}
+	return state
+}
+
 func modelServiceEndpointIntegrated(account *Account, kind, endpoint string) bool {
 	switch kind {
 	case "chat":
@@ -189,4 +235,83 @@ func modelServiceEndpointIntegrated(account *Account, kind, endpoint string) boo
 	default:
 		return false
 	}
+}
+
+func AccountModelServiceRows(account *Account) []ModelServiceRow {
+	if account == nil {
+		return nil
+	}
+	snapshot := account.GetUpstreamModelMetadataSnapshot()
+	local := *account
+	local.modelServiceSnapshot = snapshot
+	account = &local
+	ids := make(map[string]bool)
+	if snapshot != nil {
+		for id := range snapshot.Models {
+			ids[id] = true
+		}
+		if snapshot.CatalogModelIDs != nil {
+			ids = make(map[string]bool)
+			for _, id := range snapshot.CatalogModelIDs {
+				ids[id] = true
+			}
+		}
+	}
+	if snapshot == nil || snapshot.CatalogModelIDs == nil {
+		for _, target := range account.GetModelMapping() {
+			if target != "" && !strings.Contains(target, "*") {
+				ids[target] = true
+			}
+		}
+	}
+	rows := make([]ModelServiceRow, 0, len(ids)+4)
+	for id := range ids {
+		metadata := accountModelServiceMetadata(account, id)
+		kinds, source := ModelServiceKinds(metadata), metadata.ClassificationSource
+		if len(kinds) == 0 {
+			kinds = []string{"unknown"}
+		}
+		row := ModelServiceRow{AccountID: account.ID, AccountName: account.Name, Platform: account.Platform, ModelID: id, ServiceKinds: kinds, InputModalities: metadata.InputModalities, OutputModalities: metadata.OutputModalities, DeclaredEndpoints: metadata.DeclaredEndpoints, SupportedEndpoints: metadata.SupportedEndpoints, ClassificationSource: source, IntegrationStatus: "discovered_only", BlockingReason: "endpoint_not_integrated", Metadata: metadata}
+		if snapshot != nil {
+			row.SyncedAt = snapshot.SyncedAt
+			if source == "provider_adapter" {
+				if _, discovered := snapshot.Models[id]; !discovered && !slices.Contains(snapshot.CatalogModelIDs, id) {
+					row.SyncedAt = ""
+				}
+			}
+		}
+		endpoints := metadata.SupportedEndpoints
+		if endpoints == nil {
+			endpoints = metadata.DeclaredEndpoints
+		}
+		if endpoints == nil && slices.Contains(kinds, "chat") {
+			endpoints = []string{"/v1/chat/completions"}
+		}
+		row.ServiceStatuses = make(map[string]ModelServiceIntegration, len(kinds))
+		for _, kind := range kinds {
+			state := modelServiceIntegration(account, kind, endpoints, id, false)
+			row.ServiceStatuses[kind] = state
+			if state.IntegrationStatus == "integrated" || row.BlockingReason == "endpoint_not_integrated" {
+				row.IntegrationStatus, row.BlockingReason = state.IntegrationStatus, state.BlockingReason
+			}
+		}
+		rows = append(rows, row)
+	}
+	native := map[string][]string{}
+	if account.IsGrok() {
+		native = map[string][]string{"tts": {"/v1/tts"}, "stt": {"/v1/stt"}, "search": {"/v1/web_search", "/v1/x_search"}}
+	} else if account.IsTypeSafe() {
+		native = map[string][]string{"systemone": {"/v1/systemone"}}
+	}
+	for kind, endpoints := range native {
+		state := modelServiceIntegration(account, kind, endpoints, "", true)
+		rows = append(rows, ModelServiceRow{AccountID: account.ID, AccountName: account.Name, Platform: account.Platform, ServiceKinds: []string{kind}, SupportedEndpoints: endpoints, ClassificationSource: "provider", IntegrationStatus: state.IntegrationStatus, BlockingReason: state.BlockingReason, ServiceStatuses: map[string]ModelServiceIntegration{kind: state}})
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		if rows[i].ModelID == rows[j].ModelID {
+			return strings.Join(rows[i].ServiceKinds, ",") < strings.Join(rows[j].ServiceKinds, ",")
+		}
+		return rows[i].ModelID < rows[j].ModelID
+	})
+	return rows
 }

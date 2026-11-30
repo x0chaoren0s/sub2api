@@ -1,0 +1,165 @@
+import { defineComponent } from 'vue'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import { createI18n } from 'vue-i18n'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import zh from '@/i18n/locales/zh'
+import ModelServicesView from '@/views/admin/ModelServicesView.vue'
+
+const { list, getGroups, sync, getAccount, getProxies, getAccounts, setEnabled } = vi.hoisted(() => ({
+  list: vi.fn(), getGroups: vi.fn(), sync: vi.fn(), getAccount: vi.fn(), getProxies: vi.fn(), getAccounts: vi.fn(), setEnabled: vi.fn()
+}))
+vi.mock('@/api/admin', () => ({
+  adminAPI: {
+    modelServices: { list, setEnabled }, groups: { getAllIncludingInactive: getGroups },
+    accounts: { syncUpstreamModels: sync, getById: getAccount, list: getAccounts },
+    proxies: { getAll: getProxies }
+  }
+}))
+vi.mock('@/stores/app', () => ({
+  useAppStore: () => ({ showSuccess: vi.fn(), showError: vi.fn(), showWarning: vi.fn() })
+}))
+
+function service(accountID: number, overrides: Record<string, unknown> = {}) {
+  return {
+    account_id: accountID, account_name: `Source ${accountID}`, platform: 'openai', model_id: 'vector',
+    service_kinds: ['embeddings'], input_modalities: ['text'], output_modalities: ['embeddings'],
+    declared_endpoints: ['/v1/embeddings'], supported_endpoints: [],
+    classification_source: 'upstream', integration_status: 'discovered_only',
+    hidden: false, enabled: true,
+    blocking_reason: 'endpoint_not_integrated', synced_at: '2026-11-28T00:00:00Z',
+    metadata: { id: 'vector', pricing_labels: ['免费'], max_input_tokens: 8192 },
+    ...overrides
+  }
+}
+
+async function mountView(path = '/admin/model-services') {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/admin/model-services/:kind?', component: ModelServicesView },
+      { path: '/admin/accounts', component: { template: '<div />' } }
+    ]
+  })
+  await router.push(path)
+  const wrapper = mount(ModelServicesView, {
+    global: {
+      plugins: [router, createI18n({ legacy: false, locale: 'zh', messages: { zh } })],
+      stubs: {
+        AppLayout: defineComponent({ template: '<main><slot /></main>' }),
+        Select: defineComponent({
+          name: 'Select', props: ['modelValue', 'options'], emits: ['update:modelValue', 'search'],
+          template: '<select name="account_id" :value="modelValue" @change="$emit(\'update:modelValue\', $event.target.value)"><option v-for="option in options" :key="option.value" :value="option.value">{{ option.label }}</option></select>'
+        }),
+        EditAccountModal: defineComponent({
+          props: ['show', 'account'], template: '<div v-if="show" data-testid="editor">{{ account?.name }}</div>'
+        })
+      }
+    }
+  })
+  await flushPromises()
+  return { wrapper, router }
+}
+
+describe('ModelServicesView', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    list.mockResolvedValue({ items: [service(7), service(8)], total: 2, page: 1, page_size: 20, counts: { embeddings: 2 } })
+    getGroups.mockResolvedValue([{ id: 3, name: 'Vectors' }])
+    sync.mockResolvedValue({ models: ['vector'] })
+    getProxies.mockResolvedValue([])
+    getAccount.mockResolvedValue({ id: 7, name: 'Source 7', platform: 'openai', type: 'apikey' })
+    getAccounts.mockResolvedValue({ items: [{ id: 7, name: 'Source 7' }, { id: 8, name: 'Source 8' }], total: 2 })
+    setEnabled.mockResolvedValue({ account_id: 7, model_id: 'vector', enabled: false, hidden: true })
+  })
+
+  it('shows all categories and separate account rows without automatically probing upstream', async () => {
+    const { wrapper } = await mountView()
+    const links = wrapper.findAll('a').map(link => link.attributes('href'))
+    for (const kind of ['chat', 'embeddings', 'rerank', 'images', 'videos', 'tts', 'stt', 'audio', 'decisions', 'extractions', 'search', 'fetch', 'systemone', 'unknown']) {
+      expect(links).toContain(`/admin/model-services/${kind}`)
+    }
+    expect(wrapper.findAll('tbody tr')).toHaveLength(2)
+    expect(wrapper.text()).toContain('Source 7')
+    expect(wrapper.text()).toContain('Source 8')
+    expect(wrapper.text()).toContain('仅已发现')
+    expect(wrapper.text()).toContain('/v1/embeddings')
+    expect(wrapper.text()).toContain('8192')
+    expect(sync).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('loads the route category and filter changes, and refreshes only the selected source', async () => {
+    const { wrapper } = await mountView('/admin/model-services/embeddings')
+    expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ service_kind: 'embeddings', page: 1 }))
+    await wrapper.get('input[name="search"]').setValue('vector')
+    await wrapper.get('input[name="account_id"]').setValue('7')
+    await wrapper.get('select[name="group_id"]').setValue('3')
+    await wrapper.get('select[name="status"]').setValue('discovered_only')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(list).toHaveBeenLastCalledWith(expect.objectContaining({
+      search: 'vector', account_id: 7, group_id: 3, status: 'discovered_only', page: 1
+    }))
+    await wrapper.findAll('tbody button').find(button => button.text().includes('同步模型'))!.trigger('click')
+    await flushPromises()
+    expect(sync).toHaveBeenCalledTimes(1)
+    expect(sync).toHaveBeenCalledWith(7)
+    wrapper.unmount()
+  })
+
+  it('opens the existing account editor only after an explicit action and keeps errors visible', async () => {
+    const { wrapper } = await mountView()
+    expect(getAccount).not.toHaveBeenCalled()
+    await wrapper.findAll('tbody button').find(button => button.text().includes('编辑账号'))!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="editor"]').text()).toBe('Source 7')
+    list.mockRejectedValueOnce({ message: 'snapshot unavailable' })
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toContain('snapshot unavailable')
+    wrapper.unmount()
+  })
+
+  it('marks the integration status of each purpose independently in the overview', async () => {
+    list.mockResolvedValueOnce({
+      items: [service(7, {
+        service_kinds: ['chat', 'audio'], integration_status: 'integrated', blocking_reason: '',
+        supported_endpoints: ['/v1/chat/completions'],
+        service_statuses: {
+          chat: { integration_status: 'integrated' },
+          audio: { integration_status: 'discovered_only', blocking_reason: 'endpoint_not_integrated' }
+        }
+      })], total: 1, page: 1, page_size: 20, counts: { chat: 1, audio: 1 }
+    })
+    const { wrapper } = await mountView()
+    const row = wrapper.get('tbody tr')
+    expect(row.text().replace(/\s+/g, ' ')).toContain('对话 · 已接入')
+    expect(row.text().replace(/\s+/g, ' ')).toContain('其他音频 · 仅已发现')
+    expect(row.text()).toContain('该端点尚未接入')
+    wrapper.unmount()
+  })
+
+  it('rejects an unknown category without making a listing request', async () => {
+    const { wrapper } = await mountView('/admin/model-services/not-a-kind')
+    expect(list).not.toHaveBeenCalled()
+    expect(wrapper.get('[role="alert"]').text()).toContain('未知模型用途')
+    wrapper.unmount()
+  })
+
+  it('keeps a newer category response when an earlier request resolves late', async () => {
+    let resolveOld!: (result: unknown) => void
+    list.mockReturnValueOnce(new Promise(resolve => { resolveOld = resolve }))
+    const { wrapper, router } = await mountView()
+    list.mockResolvedValueOnce({
+      items: [service(9, { model_id: 'new-vector' })], total: 1, counts: { embeddings: 1 }, page: 1, page_size: 20
+    })
+    await router.push('/admin/model-services/embeddings')
+    await flushPromises()
+    resolveOld({ items: [service(7)], total: 1, counts: {}, page: 1, page_size: 20 })
+    await flushPromises()
+    expect(wrapper.get('tbody').text()).toContain('new-vector')
+    expect(wrapper.get('tbody').text()).not.toContain('Source 7')
+    wrapper.unmount()
+  })
+})

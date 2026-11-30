@@ -537,6 +537,18 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/admin/model-services/:kind?',
+    name: 'AdminModelServices',
+    component: () => import('@/views/admin/ModelServicesView.vue'),
+    meta: {
+      requiresAuth: true,
+      requiresAdmin: true,
+      title: 'Model Services',
+      titleKey: 'admin.modelServices.title',
+      descriptionKey: 'admin.modelServices.description'
+    }
+  },
+  {
     path: '/admin/accounts',
     name: 'AdminAccounts',
     component: () => import('@/views/admin/AccountsView.vue'),

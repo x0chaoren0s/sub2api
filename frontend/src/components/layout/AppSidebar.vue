@@ -196,6 +196,7 @@ import { sanitizeUrl } from '@/utils/url'
 import { FeatureFlags, makeSidebarFlag } from '@/utils/featureFlags'
 import { resolveSiteBillingMode } from '@/utils/siteBillingMode'
 import { useBatchImageAccess } from '@/composables/useBatchImageAccess'
+import { MODEL_SERVICE_KINDS } from '@/constants/modelServices'
 
 interface NavItem {
   path: string
@@ -795,6 +796,20 @@ const adminNavItems = computed((): NavItem[] => {
     // 「仅充值」站点连管理端的「订阅管理」入口也一并收起（路由本身不拦截）。
     { path: '/admin/subscriptions', label: t('nav.subscriptions'), icon: CreditCardIcon, hideInSimpleMode: true, featureFlag: flagSubscription },
     { path: '/admin/accounts', label: t('nav.accounts'), icon: GlobeIcon },
+    {
+      path: '/admin/model-services',
+      label: t('admin.modelServices.title'),
+      icon: ChannelIcon,
+      expandOnly: true,
+      children: [
+        { path: '/admin/model-services', label: t('admin.modelServices.overview'), icon: ChannelIcon },
+        ...MODEL_SERVICE_KINDS.map(kind => ({
+          path: `/admin/model-services/${kind}`,
+          label: t(`admin.modelServices.kinds.${kind}`),
+          icon: ChannelIcon
+        }))
+      ]
+    },
     { path: '/admin/plugins', label: t('nav.plugins'), icon: PluginIcon, featureFlag: flagPluginManagement },
     { path: '/admin/announcements', label: t('nav.announcements'), icon: BellIcon },
     { path: '/admin/proxies', label: t('nav.proxies'), icon: ServerIcon },
