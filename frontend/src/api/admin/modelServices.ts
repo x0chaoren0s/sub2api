@@ -22,6 +22,13 @@ export interface ModelServiceRow extends ModelServiceStatus {
   service_statuses?: Record<string, ModelServiceStatus> | null
   synced_at?: string
   metadata: UpstreamModelMetadata
+  last_call?: {
+    status: 'success' | 'failure'
+    at: string
+    endpoint: string
+    message?: string
+    historical: true
+  } | null
 }
 
 export interface ModelServiceFilters {

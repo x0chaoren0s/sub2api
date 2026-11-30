@@ -185,6 +185,7 @@ type ModelServiceRow struct {
 	ServiceStatuses      map[string]ModelServiceIntegration `json:"service_statuses"`
 	SyncedAt             string                             `json:"synced_at,omitempty"`
 	Metadata             UpstreamModelMetadata              `json:"metadata"`
+	LastCall             *ModelServiceCallObservation       `json:"last_call,omitempty"`
 }
 
 type ModelServiceIntegration struct {

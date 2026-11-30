@@ -177,6 +177,51 @@ func TestModelServicesListValidatesQueriesAndRedactsFailures(t *testing.T) {
 	require.NotContains(t, w.Body.String(), "DATABASE_SECRET")
 }
 
+type modelServicesObservationStub struct {
+	service.AccountRepository
+	ids []int64
+	err error
+}
+
+func (s *modelServicesObservationStub) ListModelServiceCallObservations(_ context.Context, ids []int64) ([]service.ModelServiceCallRecord, error) {
+	s.ids = ids
+	return []service.ModelServiceCallRecord{{
+		AccountID: 1, ModelID: "embed",
+		ModelServiceCallObservation: service.ModelServiceCallObservation{
+			Status: "success", At: "2026-11-28T00:00:00Z", Endpoint: "/v1/embeddings", Historical: true,
+		},
+	}}, s.err
+}
+
+func TestModelServicesListReadsObservationsOnlyForTheVisiblePage(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, fail := range []bool{false, true} {
+		repo := &modelServicesObservationStub{}
+		if fail {
+			repo.err = errors.New("OBSERVATION_DATABASE_SECRET")
+		}
+		h := &AccountHandler{
+			adminService: &modelServicesAdminStub{accounts: []service.Account{
+				modelServicesTestAccount(2, "second", nil), modelServicesTestAccount(1, "first", nil),
+			}},
+			accountTestService: service.NewAccountTestService(repo, nil, nil, nil, nil, nil, nil, nil),
+		}
+		r := gin.New()
+		r.GET("/api/v1/admin/model-services", h.ListModelServices)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/admin/model-services?service_kind=embeddings&page_size=1", nil))
+		require.Equal(t, []int64{1}, repo.ids)
+		if fail {
+			require.Equal(t, 503, w.Code)
+			require.NotContains(t, w.Body.String(), "OBSERVATION_DATABASE_SECRET")
+			continue
+		}
+		require.Equal(t, 200, w.Code, w.Body.String())
+		require.Contains(t, w.Body.String(), `"last_call":{"status":"success"`)
+		require.Contains(t, w.Body.String(), `"historical":true`)
+	}
+}
+
 func TestModelServicesListDefaultsAndOversizedPageStayEmpty(t *testing.T) {
 	r := modelServicesTestRouter(&modelServicesAdminStub{}, nil)
 	for _, query := range []string{"", "?page=9223372036854775807&page_size=200"} {

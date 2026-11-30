@@ -75,7 +75,7 @@
               <th class="px-4 py-3">{{ t('admin.modelServices.input') }} / {{ t('admin.modelServices.output') }}</th>
               <th class="px-4 py-3">{{ t('admin.modelServices.endpoints') }}</th>
               <th class="px-4 py-3">{{ t('admin.modelServices.limits') }}</th>
-              <th class="px-4 py-3">{{ t('admin.modelServices.syncedAt') }}</th>
+              <th class="px-4 py-3">{{ t('admin.modelServices.syncedAt') }} / {{ t('admin.modelServices.history') }}</th>
               <th class="px-4 py-3">{{ t('admin.modelServices.actions') }}</th>
             </tr>
           </thead>
@@ -124,6 +124,14 @@
               <td class="min-w-52 px-4 py-4 text-xs">
                 <time v-if="row.synced_at" :datetime="row.synced_at">{{ displayTime(row.synced_at) }}</time>
                 <span v-else class="text-gray-400">{{ t('admin.modelServices.undeclared') }}</span>
+                <div class="mt-3 text-gray-500">{{ t('admin.modelServices.history') }}</div>
+                <template v-if="row.last_call">
+                  <div class="mt-1" :class="row.last_call.status === 'success' ? 'text-teal-700 dark:text-teal-300' : 'text-red-600 dark:text-red-300'">{{ t(row.last_call.status === 'success' ? 'admin.modelServices.historySuccess' : 'admin.modelServices.historyFailure') }}</div>
+                  <time class="mt-1 block" :datetime="row.last_call.at">{{ displayTime(row.last_call.at) }}</time>
+                  <div class="mt-1 break-all text-gray-500">{{ row.last_call.endpoint }}</div>
+                  <p v-if="row.last_call.message" class="mt-1 max-w-56 break-words text-gray-500">{{ row.last_call.message }}</p>
+                </template>
+                <span v-else class="mt-1 block text-gray-400">{{ t('admin.modelServices.unverified') }}</span>
               </td>
               <td class="px-4 py-4">
                 <div class="flex flex-col items-start gap-2 whitespace-nowrap">

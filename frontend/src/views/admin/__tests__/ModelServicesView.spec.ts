@@ -82,6 +82,7 @@ describe('ModelServicesView', () => {
     expect(wrapper.findAll('tbody tr')).toHaveLength(2)
     expect(wrapper.text()).toContain('Source 7')
     expect(wrapper.text()).toContain('Source 8')
+    expect(wrapper.text()).toContain('未验证')
     expect(wrapper.text()).toContain('仅已发现')
     expect(wrapper.text()).toContain('/v1/embeddings')
     expect(wrapper.text()).toContain('8192')
@@ -105,6 +106,25 @@ describe('ModelServicesView', () => {
     await flushPromises()
     expect(sync).toHaveBeenCalledTimes(1)
     expect(sync).toHaveBeenCalledWith(7)
+    wrapper.unmount()
+  })
+
+  it('distinguishes observed historical results, unknown endpoints and empty catalogs', async () => {
+    list.mockResolvedValueOnce({
+      items: [service(7, {
+        supported_endpoints: null, input_modalities: null, output_modalities: null,
+        last_call: { status: 'failure', at: '2026-11-28T08:00:00Z', endpoint: '/v1/embeddings', message: 'quota exhausted', historical: true }
+      })], total: 1, page: 1, page_size: 20, counts: { embeddings: 1 }
+    })
+    const { wrapper } = await mountView()
+    expect(wrapper.text()).toContain('历史调用失败')
+    expect(wrapper.text()).toContain('quota exhausted')
+    expect(wrapper.text()).toContain('未声明')
+    list.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 20, counts: {} })
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.findAll('tbody tr')).toHaveLength(0)
+    expect(wrapper.text()).toContain('暂无匹配的模型服务')
     wrapper.unmount()
   })
 

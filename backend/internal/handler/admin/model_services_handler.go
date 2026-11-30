@@ -130,5 +130,9 @@ func (h *AccountHandler) ListModelServices(c *gin.Context) {
 	}
 	end := start + min(pageSize, total-start)
 	items := rows[start:end]
+	if err := h.accountTestService.AttachModelServiceCallObservations(c.Request.Context(), items, kind); err != nil {
+		response.Error(c, http.StatusServiceUnavailable, "历史调用观测查询失败")
+		return
+	}
 	response.Success(c, gin.H{"items": items, "total": total, "page": page, "page_size": pageSize, "counts": counts})
 }
