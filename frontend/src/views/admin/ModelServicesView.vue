@@ -259,7 +259,7 @@ const limits = (row: ModelServiceRow) => [
 ].filter(([, value]) => typeof value === 'number' && value > 0)
   .map(([key, value]) => t(`admin.modelServices.${key}`, { value: String(value) }))
 
-async function load() {
+async function load(background = false) {
   const id = ++requestID
   error.value = ''
   if (activeKind.value && !MODEL_SERVICE_KINDS.some(kind => kind === activeKind.value)) {
@@ -270,7 +270,7 @@ async function load() {
     loading.value = false
     return
   }
-  loading.value = true
+  if (!background) loading.value = true
   try {
     const result = await adminAPI.modelServices.list({
       service_kind: activeKind.value || undefined,
@@ -283,14 +283,22 @@ async function load() {
       page_size: pageSize.value
     })
     if (id !== requestID) return
+    const lastPage = Math.max(1, Math.ceil(result.total / pageSize.value))
+    if (background && page.value > lastPage) {
+      page.value = lastPage
+      await load(true)
+      return
+    }
     rows.value = result.items
     counts.value = result.counts
     total.value = result.total
   } catch (err) {
     if (id !== requestID) return
-    rows.value = []
-    counts.value = {}
-    total.value = 0
+    if (!background) {
+      rows.value = []
+      counts.value = {}
+      total.value = 0
+    }
     error.value = extractApiErrorMessage(err, t('admin.modelServices.loadFailed'))
   } finally {
     if (id === requestID) loading.value = false
@@ -339,8 +347,7 @@ async function setModelEnabled(row: ModelServiceRow, enabled: boolean) {
   try {
     await adminAPI.modelServices.setEnabled(row.account_id, row.model_id, enabled)
     appStore.showSuccess(t(enabled ? 'admin.modelServices.enableSuccess' : 'admin.modelServices.hideSuccess'))
-    page.value = 1
-    await load()
+    await load(true)
   } catch (err) {
     error.value = extractApiErrorMessage(err, t('admin.modelServices.saveFailed'))
     appStore.showError(error.value)

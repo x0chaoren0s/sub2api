@@ -5,6 +5,7 @@ import { createI18n } from 'vue-i18n'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import zh from '@/i18n/locales/zh'
 import ModelServicesView from '@/views/admin/ModelServicesView.vue'
+import Pagination from '@/components/common/Pagination.vue'
 
 const { list, getGroups, sync, getAccount, getProxies, getAccounts, setEnabled } = vi.hoisted(() => ({
   list: vi.fn(), getGroups: vi.fn(), sync: vi.fn(), getAccount: vi.fn(), getProxies: vi.fn(), getAccounts: vi.fn(), setEnabled: vi.fn()
@@ -63,7 +64,7 @@ async function mountView(path = '/admin/model-services') {
 
 describe('ModelServicesView', () => {
   beforeEach(() => {
-    vi.clearAllMocks()
+    vi.resetAllMocks()
     list.mockResolvedValue({ items: [service(7), service(8)], total: 2, page: 1, page_size: 20, counts: { embeddings: 2 } })
     getGroups.mockResolvedValue([{ id: 3, name: 'Vectors' }])
     sync.mockResolvedValue({ models: ['vector'] })
@@ -167,6 +168,79 @@ describe('ModelServicesView', () => {
     expect(wrapper.get('[role="alert"]').text()).toContain('Unable to save model state')
     expect(wrapper.findAll('tbody tr')).toHaveLength(1)
     expect(sync).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it.each([
+    { action: '隐藏', enabled: false },
+    { action: '启用', enabled: true }
+  ])('keeps the table, current page and filters while $action updates in the background', async ({ action, enabled }) => {
+    const selected = service(7, { hidden: enabled, enabled: !enabled })
+    const remaining = service(7, { model_id: 'vector-other' })
+    list.mockResolvedValue({ items: [selected, remaining], total: 45, counts: { embeddings: 45 }, page: 2, page_size: 20 })
+    const { wrapper } = await mountView('/admin/model-services/embeddings')
+    if (enabled) await wrapper.get('input[name="include_hidden"]').setValue(true)
+    await wrapper.get('input[name="search"]').setValue('vector')
+    await wrapper.get('select[name="account_id"]').setValue('7')
+    await wrapper.get('select[name="group_id"]').setValue('3')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    wrapper.getComponent(Pagination).vm.$emit('update:page', 2)
+    await flushPromises()
+    const table = wrapper.get('table').element
+    const remainingRow = wrapper.findAll('tbody tr')[1].element
+    let finishRefresh!: (result: unknown) => void
+    list.mockReturnValueOnce(new Promise(resolve => { finishRefresh = resolve }))
+    const button = wrapper.findAll('tbody tr')[0].findAll('button').find(candidate => candidate.text() === action)!
+    await button.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('table').exists()).toBe(true)
+    expect(wrapper.get('table').element).toBe(table)
+    expect(wrapper.findAll('tbody tr')[1].element).toBe(remainingRow)
+    expect(list).toHaveBeenLastCalledWith(expect.objectContaining({
+      service_kind: 'embeddings', account_id: 7, group_id: 3, search: 'vector', page: 2,
+      include_hidden: enabled || undefined
+    }))
+    finishRefresh({
+      items: enabled ? [service(7), remaining] : [remaining], total: 44,
+      counts: { embeddings: 44 }, page: 2, page_size: 20
+    })
+    await flushPromises()
+    expect(wrapper.get('table').element).toBe(table)
+    expect(wrapper.findAll('tbody tr').find(row => row.text().includes('vector-other'))!.element).toBe(remainingRow)
+    expect(wrapper.getComponent(Pagination).props('page')).toBe(2)
+    expect(setEnabled).toHaveBeenCalledWith(7, 'vector', enabled)
+    wrapper.unmount()
+  })
+
+  it('retains the browsing table when the background update fails after saving', async () => {
+    const { wrapper } = await mountView()
+    const table = wrapper.get('table').element
+    list.mockRejectedValueOnce({ message: 'snapshot unavailable' })
+    await wrapper.findAll('tbody button').find(button => button.text() === '隐藏')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('table').exists()).toBe(true)
+    expect(wrapper.get('table').element).toBe(table)
+    expect(wrapper.findAll('tbody tr')).toHaveLength(2)
+    expect(wrapper.get('[role="alert"]').text()).toContain('snapshot unavailable')
+    wrapper.unmount()
+  })
+
+  it('uses the nearest valid page only when hiding the final item empties the last page', async () => {
+    list.mockResolvedValue({ items: [service(7)], total: 41, counts: { embeddings: 41 }, page: 3, page_size: 20 })
+    const { wrapper } = await mountView()
+    wrapper.getComponent(Pagination).vm.$emit('update:page', 3)
+    await flushPromises()
+    const table = wrapper.get('table').element
+    list.mockResolvedValueOnce({ items: [], total: 40, counts: { embeddings: 40 }, page: 3, page_size: 20 })
+    list.mockResolvedValueOnce({ items: [service(8)], total: 40, counts: { embeddings: 40 }, page: 2, page_size: 20 })
+    await wrapper.findAll('tbody button').find(button => button.text() === '隐藏')!.trigger('click')
+    await flushPromises()
+    expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2 }))
+    expect(wrapper.getComponent(Pagination).props('page')).toBe(2)
+    expect(wrapper.get('table').element).toBe(table)
+    expect(wrapper.get('tbody').text()).toContain('Source 8')
     wrapper.unmount()
   })
 
