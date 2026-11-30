@@ -222,6 +222,24 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
 
   afterEach(() => vi.useRealTimers())
 
+  it('creates Cloudflare with an explicit account ID and token', async () => {
+    const wrapper = mountModal()
+    await selectButtonByText(wrapper, 'OpenAI')
+    await selectButtonByText(wrapper, 'API Key')
+    await wrapper.get('[data-tour="account-form-name"]').setValue('Cloudflare images')
+    await wrapper.get('[data-testid="media-provider"]').setValue('cloudflare')
+    await wrapper.get('[data-testid="cloudflare-account-id"]').setValue('a'.repeat(32))
+    await wrapper.get('[data-testid="cloudflare-api-token"]').setValue('synthetic-token')
+    await wrapper.get('form#create-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(createAccountMock.mock.calls[0][0].credentials).toMatchObject({
+      media_provider: 'cloudflare',
+      base_url: `https://api.cloudflare.com/client/v4/accounts/${'a'.repeat(32)}/ai`,
+      api_key: 'synthetic-token'
+    })
+    wrapper.unmount()
+  })
+
   it('fills the name and notes from the unsaved API key and its adaptive Chat URL', async () => {
     const wrapper = mountModal()
     await selectButtonByText(wrapper, 'Kimi')

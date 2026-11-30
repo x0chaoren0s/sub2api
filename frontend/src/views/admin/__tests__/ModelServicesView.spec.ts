@@ -73,6 +73,19 @@ describe('ModelServicesView', () => {
     setEnabled.mockResolvedValue({ account_id: 7, model_id: 'vector', enabled: false, hidden: true })
   })
 
+  it.each([
+    ['images', 'Cloudflare'],
+  ])('offers a real configuration entry for empty %s catalogs', async (kind, label) => {
+    list.mockResolvedValue({ items: [], total: 0, counts: {}, page: 1, page_size: 20 })
+    const { wrapper } = await mountView(`/admin/model-services/${kind}`)
+    expect(wrapper.text()).toContain(label)
+    const link = wrapper.findAll('a').find(candidate => candidate.text().includes(label))
+    expect(link?.attributes('href')).toBe('/admin/accounts')
+    expect(wrapper.findAll('tbody tr')).toHaveLength(0)
+    expect(sync).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
   it('shows all categories and separate account rows without automatically probing upstream', async () => {
     const { wrapper } = await mountView()
     const links = wrapper.findAll('a').map(link => link.attributes('href'))

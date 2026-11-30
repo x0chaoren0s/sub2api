@@ -338,6 +338,42 @@ describe('EditAccountModal', () => {
 
   afterEach(() => vi.useRealTimers())
 
+  it('restores Cloudflare account ID and retains its redacted token when unchanged', async () => {
+    const account = buildAccount()
+    account.credentials = {
+      media_provider: 'cloudflare',
+      base_url: `https://api.cloudflare.com/client/v4/accounts/${'b'.repeat(32)}/ai`,
+      openai_capabilities: ['embeddings']
+    }
+    account.credentials_status = { has_api_key: true }
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    const wrapper = mountModal(account)
+    expect(wrapper.get<HTMLInputElement>('[data-testid="cloudflare-account-id"]').element.value).toBe('b'.repeat(32))
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateAccountMock.mock.calls[0][1].credentials).toMatchObject(account.credentials)
+    expect(updateAccountMock.mock.calls[0][1].credentials).not.toHaveProperty('api_key')
+    wrapper.unmount()
+  })
+
+  it('does not reuse a Cloudflare token when switching back to ordinary OpenAI', async () => {
+    const account = buildAccount()
+    account.credentials.media_provider = 'cloudflare'
+    account.credentials.base_url = `https://api.cloudflare.com/client/v4/accounts/${'c'.repeat(32)}/ai`
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    const wrapper = mountModal(account)
+    await wrapper.get('[data-testid="media-provider"]').setValue('')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateAccountMock).not.toHaveBeenCalled()
+    await wrapper.get('input[type="password"]').setValue('new-openai-key')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateAccountMock.mock.calls[0][1].credentials.api_key).toBe('new-openai-key')
+    expect(updateAccountMock.mock.calls[0][1].credentials).not.toHaveProperty('media_provider')
+    wrapper.unmount()
+  })
+
   it('uses the saved connection until the administrator changes the upstream', async () => {
     const account = buildAccount()
     account.notes = 'local notes'
@@ -1565,6 +1601,7 @@ describe('EditAccountModal', () => {
 
   it('keeps at least one OpenAI APIKey endpoint capability selected', async () => {
     const account = buildAccount()
+    account.credentials.openai_capabilities = ['chat_completions', 'embeddings']
     updateAccountMock.mockReset()
     checkMixedChannelRiskMock.mockReset()
     checkMixedChannelRiskMock.mockResolvedValue({ has_risk: false })

@@ -213,6 +213,13 @@ func modelServiceIntegration(account *Account, kind string, endpoints []string, 
 	if state.IntegrationStatus == "integrated" && (account.Status != StatusActive || !account.Schedulable) {
 		state.BlockingReason = "account_disabled"
 	}
+	if state.IntegrationStatus == "integrated" && isCloudflareWorkersAIAccount(account) {
+		if _, err := cloudflareWorkersAIBaseURL(account); err != nil {
+			state.BlockingReason = "provider_config_invalid"
+		} else if strings.TrimSpace(account.GetCredential("api_key")) == "" {
+			state.BlockingReason = "credentials_missing"
+		}
+	}
 	return state
 }
 

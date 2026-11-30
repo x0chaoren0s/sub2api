@@ -489,6 +489,9 @@ func modelSupportsOpenAIRequestCapability(ctx context.Context, account *Account,
 		endpoint = "/v1/images/generations"
 	}
 	target := resolveOpenAIAccountUpstreamModelForRequest(account, model, requireCompact)
+	if isCloudflareImageModel(target) && !isCloudflareWorkersAIAccount(account) {
+		return false
+	}
 	evidence := *account
 	evidence.Credentials = map[string]any{"model_mapping": map[string]any{target: target}}
 	if endpointModelServiceKind(endpoint) == "chat" {

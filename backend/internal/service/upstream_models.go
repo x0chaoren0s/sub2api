@@ -876,6 +876,10 @@ func (s *AccountTestService) fetchUpstreamModelListRequest(ctx context.Context, 
 	if account == nil {
 		return nil, nil, nil, newUpstreamModelSyncConfigError("Account is required", nil)
 	}
+	if isCloudflareWorkersAIAccount(account) {
+		models, body, err := s.fetchCloudflareWorkersAIModelCatalog(ctx, account)
+		return models, body, nil, err
+	}
 
 	if account.Platform == PlatformAntigravity && account.Type != AccountTypeAPIKey {
 		models, body, err := s.fetchAntigravityOAuthUpstreamModels(ctx, account)
@@ -964,6 +968,11 @@ func (s *AccountTestService) readUpstreamModelsResponse(req *http.Request, accou
 
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		message := fmt.Sprintf("Upstream model list request failed with HTTP %d", resp.StatusCode)
+		if isCloudflareWorkersAIAccount(account) {
+			if _, detail, failed := cloudflareBusinessError(body); failed {
+				message = detail
+			}
+		}
 		return nil, &UpstreamModelSyncError{
 			Kind:       UpstreamModelSyncErrorUpstream,
 			Message:    message,

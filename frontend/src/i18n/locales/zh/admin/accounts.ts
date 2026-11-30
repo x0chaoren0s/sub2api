@@ -1,5 +1,16 @@
 export default {
     accounts: {
+      media: {
+        provider: '媒体来源',
+        standard: '普通 OpenAI 兼容 API',
+        cloudflareHint: '使用具有 Workers AI 权限的 API Token。Account ID 将组成官方 Workers AI 地址；免费额度不代表所有模型免费。',
+        billingHint: '调用仍需使用站内 API Key，并遵循分组、调度与站内计费。保存配置不代表已发现模型或调用成功。',
+        cloudflareAccountIDInvalid: '请输入 32 位十六进制 Cloudflare Account ID',
+        cloudflareTokenRequired: '请输入此来源的 Cloudflare API Token',
+        cloudflareTokenInvalid: 'Cloudflare API Token 不能包含空白或控制字符',
+        apiKeyRequired: '请输入普通 OpenAI API Key；切换来源不会复用其他来源的凭据',
+        providerInvalid: '请选择支持的媒体来源'
+      },
       title: '账号管理',
       description: '管理 AI 平台账号和 Cookie',
       createAccount: '添加账号',
@@ -871,6 +882,7 @@ export default {
         capabilityChatCompletions: 'Chat Completions',
         capabilityChatCompletionsAuto: 'Chat Completions（自动探测）',
         capabilityEmbeddings: 'Embeddings',
+        capabilitySpeech: '语音合成',
         responsesStatusAutoSupported: '自动探测：Responses',
         responsesStatusAutoUnsupported: '自动探测：Chat Completions',
         responsesStatusAutoUnknown: '自动探测：未探测',

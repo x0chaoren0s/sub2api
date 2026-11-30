@@ -1,5 +1,6 @@
 export default {
   modelServices: {
+    freeQuota: 'Free quota available (overages may be billed)',
     title: 'Model services',
     description: 'Browse synced models by purpose, using existing accounts, groups and billing.',
     overview: 'All purposes',
@@ -49,6 +50,8 @@ export default {
     empty: 'No matching model services',
     emptyHint: 'Adjust the filters or sync a model catalog in account management.',
     manageAccounts: 'Manage accounts',
+    configureImages: 'Configure Cloudflare images',
+    mediaSetupHint: 'Add an OpenAI API Key account in account management, choose a media provider, save and manually sync its catalog.',
     loadFailed: 'Failed to load model services',
     editFailed: 'Failed to load account editor',
     undeclared: 'Undeclared',

@@ -6,6 +6,46 @@ import {
   type ProviderProtocolRule
 } from '@/constants/platformCatalog'
 
+export const MEDIA_PROVIDERS = ['cloudflare'] as const
+
+export function cloudflareAccountID(baseURL: unknown): string {
+  if (typeof baseURL !== 'string') return ''
+  return /^https:\/\/api\.cloudflare\.com\/client\/v4\/accounts\/([a-f\d]{32})\/ai\/?$/i.exec(baseURL.trim())?.[1] ?? ''
+}
+
+
+export function applyMediaProviderCredentials(
+  credentials: Record<string, unknown>,
+  options: {
+    provider: string
+    originalProvider?: string
+    accountID?: string
+    apiKey: string
+    hasExistingApiKey?: boolean
+  }
+): string | null {
+  const { provider, originalProvider = '', hasExistingApiKey = false } = options
+  // Preserve providers introduced by newer servers until explicitly changed.
+  if (provider && provider !== 'cloudflare') {
+    return provider === originalProvider ? null : 'providerInvalid'
+  }
+  const apiKey = options.apiKey.trim()
+  const canKeepKey = provider === originalProvider && hasExistingApiKey
+  if (provider === 'cloudflare') {
+    const accountID = options.accountID?.trim() ?? ''
+    if (!/^[a-f\d]{32}$/i.test(accountID)) return 'cloudflareAccountIDInvalid'
+    if (!apiKey && !canKeepKey) return 'cloudflareTokenRequired'
+    if (apiKey && !/^[\x21-\x7e]+$/.test(apiKey)) return 'cloudflareTokenInvalid'
+    credentials.media_provider = provider
+    credentials.base_url = `https://api.cloudflare.com/client/v4/accounts/${accountID}/ai`
+  } else {
+    if (!apiKey && !canKeepKey) return 'apiKeyRequired'
+    delete credentials.media_provider
+  }
+  if (apiKey) credentials.api_key = apiKey
+  return null
+}
+
 export function applyInterceptWarmup(
   credentials: Record<string, unknown>,
   enabled: boolean,

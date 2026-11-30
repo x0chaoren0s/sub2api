@@ -53,7 +53,7 @@
             v-model:name="form.name"
             v-model:notes="form.notes"
             :source="upstreamGroupSource"
-            allow-auto
+            :allow-auto="!activeMediaProvider"
             :auto="upstreamGroupSyncEnabled"
             @update:auto="setUpstreamGroupSync"
           />
@@ -1515,7 +1515,13 @@
 
       <!-- API Key input (only for apikey type, excluding Antigravity which has its own fields) -->
       <div v-if="form.type === 'apikey' && form.platform !== 'antigravity'" class="space-y-4">
-        <div v-if="!isMultiProtocolPlatform || apiProtocol !== 'adaptive'">
+        <MediaProviderFields
+          v-if="form.platform === 'openai'"
+          v-model:provider="mediaProvider"
+          v-model:account-id="mediaAccountID"
+          v-model:token="mediaToken"
+        />
+        <div v-if="!activeMediaProvider && (!isMultiProtocolPlatform || apiProtocol !== 'adaptive')">
           <label class="input-label">{{ t('admin.accounts.baseUrl') }}</label>
           <input
             v-model="apiKeyBaseUrl"
@@ -1539,7 +1545,7 @@
             @select="onCnPresetSelect"
           />
         </div>
-        <div v-else>
+        <div v-else-if="!activeMediaProvider">
           <label class="input-label">{{ t('admin.accounts.cnProviders.apiProtocol.endpoints') }}</label>
           <div class="mt-2 space-y-3">
             <div v-for="item in cnAdaptiveProtocolOptions" :key="item.value">
@@ -1564,7 +1570,7 @@
           :platform="form.platform"
           :plan="currentOpenCodeOrCNMode()"
         />
-        <div>
+        <div v-if="!activeMediaProvider">
           <label class="input-label">{{ t('admin.accounts.apiKeyRequired') }}</label>
           <input
             v-model="apiKeyValue"
@@ -1578,6 +1584,7 @@
 
         <!-- 上游倍率自动探测：全部 API-key 平台可用（所在区块已限定 apikey 类型） -->
         <div
+          v-if="!activeMediaProvider"
           class="flex items-center justify-between gap-4 border-t border-gray-200 pt-4 dark:border-dark-600"
         >
           <div>
@@ -4137,6 +4144,8 @@
 </template>
 
 <script setup lang="ts">
+import MediaProviderFields from './MediaProviderFields.vue'
+import { applyMediaProviderCredentials } from './credentialsBuilder'
 import { ref, reactive, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
@@ -4427,6 +4436,10 @@ const accountCategory = ref<'oauth-based' | 'apikey' | 'bedrock' | 'service_acco
 const addMethod = ref<AddMethod>('oauth') // For oauth-based: 'oauth' or 'setup-token'
 const apiKeyBaseUrl = ref('https://api.anthropic.com')
 const apiKeyValue = ref('')
+const mediaProvider = ref('')
+const mediaAccountID = ref('')
+const mediaToken = ref('')
+const activeMediaProvider = computed(() => form.platform === 'openai' && form.type === 'apikey' ? mediaProvider.value : '')
 const upstreamGroupSyncEnabled = ref(false)
 function setUpstreamGroupSync(enabled: boolean) {
   upstreamGroupSyncEnabled.value = enabled
@@ -4646,6 +4659,7 @@ const previewBaseUrl = computed(() =>
 )
 
 const upstreamGroupSource = computed(() => {
+  if (activeMediaProvider.value) return null
   const antigravity = form.platform === 'antigravity'
   const baseURL = antigravity ? upstreamBaseUrl.value.trim() : previewBaseUrl.value
   const apiKey = (antigravity ? upstreamApiKey.value : apiKeyValue.value).trim()
@@ -4655,7 +4669,7 @@ const upstreamGroupSource = computed(() => {
 })
 
 const syncPreviewCredentials = computed(() => {
-  if (!apiKeyValue.value) return undefined
+  if (activeMediaProvider.value || !apiKeyValue.value) return undefined
   const modelMapping = buildModelMappingObject(
     modelRestrictionMode.value,
     allowedModels.value,
@@ -5689,6 +5703,9 @@ const resetForm = () => {
   adaptiveBaseUrls.value = { chat_completions: '', anthropic: '', responses: '' }
   apiKeyBaseUrl.value = 'https://api.anthropic.com'
   apiKeyValue.value = ''
+  mediaProvider.value = ''
+  mediaAccountID.value = ''
+  mediaToken.value = ''
   upstreamRequestIdHeader.value = ''
   upstreamBillingAutoProbeEnabled.value = true
   upstreamGroupSyncEnabled.value = false
@@ -6168,7 +6185,7 @@ const handleSubmit = async () => {
   }
 
   // For apikey type, create directly
-  if (!apiKeyValue.value.trim()) {
+  if (!activeMediaProvider.value && !apiKeyValue.value.trim()) {
     appStore.showError(t('admin.accounts.pleaseEnterApiKey'))
     return
   }
@@ -6189,6 +6206,17 @@ const handleSubmit = async () => {
   const credentials: Record<string, unknown> = {
     base_url: apiKeyBaseUrl.value.trim() || defaultBaseUrl,
     api_key: apiKeyValue.value.trim()
+  }
+  if (form.platform === 'openai') {
+    const mediaError = applyMediaProviderCredentials(credentials, {
+      provider: activeMediaProvider.value,
+      accountID: mediaAccountID.value,
+      apiKey: activeMediaProvider.value === 'cloudflare' ? mediaToken.value : apiKeyValue.value
+    })
+    if (mediaError) {
+      appStore.showError(t(`admin.accounts.media.${mediaError}`))
+      return
+    }
   }
   if (form.platform === 'gemini' && isOfficialGeminiBaseUrl(apiKeyBaseUrl.value)) {
     credentials.tier_id = geminiTierAIStudio.value
@@ -6289,8 +6317,8 @@ const handleSubmit = async () => {
     ...form,
     group_ids: form.group_ids,
     extra: withUpstreamRequestIdHeader(extra),
-    upstream_billing_probe_enabled: upstreamBillingAutoProbeEnabled.value,
-    upstream_billing_group_sync_enabled: upstreamGroupSyncEnabled.value,
+    upstream_billing_probe_enabled: !activeMediaProvider.value && upstreamBillingAutoProbeEnabled.value,
+    upstream_billing_group_sync_enabled: !activeMediaProvider.value && upstreamGroupSyncEnabled.value,
     auto_pause_on_expired: autoPauseOnExpired.value
   })
 }

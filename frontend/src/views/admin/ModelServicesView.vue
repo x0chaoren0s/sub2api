@@ -64,7 +64,8 @@
       <div v-else-if="!rows.length" class="rounded-xl border border-dashed border-gray-300 px-5 py-12 text-center dark:border-dark-600">
         <p class="font-medium text-gray-800 dark:text-gray-200">{{ t('admin.modelServices.empty') }}</p>
         <p class="mt-2 text-sm text-gray-500">{{ t('admin.modelServices.emptyHint') }}</p>
-        <RouterLink to="/admin/accounts" class="btn btn-secondary mt-4">{{ t('admin.modelServices.manageAccounts') }}</RouterLink>
+        <p v-if="activeKind === 'images'" class="mt-3 text-sm text-gray-500">{{ t('admin.modelServices.mediaSetupHint') }}</p>
+        <RouterLink to="/admin/accounts" class="btn btn-secondary mt-4">{{ t(activeKind === 'images' ? 'admin.modelServices.configureImages' : 'admin.modelServices.manageAccounts') }}</RouterLink>
       </div>
       <div v-else class="overflow-x-auto rounded-xl border border-gray-200 bg-white dark:border-dark-700 dark:bg-dark-800">
         <table class="w-full text-left text-sm">
@@ -118,7 +119,7 @@
               <td class="min-w-48 px-4 py-4 text-xs" :title="t('admin.modelServices.pricingHint')">
                 <div v-for="limit in limits(row)" :key="limit" class="mb-1 tabular-nums">{{ limit }}</div>
                 <div v-if="row.metadata.credit_multiplier" class="mt-2">{{ t('admin.modelServices.multiplier', { value: row.metadata.credit_multiplier }) }}</div>
-                <div v-for="label in row.metadata.pricing_labels ?? []" :key="label" class="mt-1 text-teal-700 dark:text-teal-300">{{ label }}</div>
+                <div v-for="label in row.metadata.pricing_labels ?? []" :key="label" class="mt-1 text-teal-700 dark:text-teal-300">{{ label === 'free_quota' ? t('admin.modelServices.freeQuota') : label }}</div>
                 <span v-if="!limits(row).length && !row.metadata.credit_multiplier && !row.metadata.pricing_labels?.length" class="text-gray-400">{{ t('admin.modelServices.undeclared') }}</span>
               </td>
               <td class="min-w-52 px-4 py-4 text-xs">

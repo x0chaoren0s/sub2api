@@ -1,5 +1,16 @@
 export default {
     accounts: {
+      media: {
+        provider: 'Media provider',
+        standard: 'Standard OpenAI-compatible API',
+        cloudflareHint: 'Use an API Token with Workers AI access. The Account ID forms the official Workers AI URL. A free allowance does not make every model free.',
+        billingHint: 'Calls still require your site API key and follow group routing, scheduling and site billing. Saving does not mean models were discovered or calls succeeded.',
+        cloudflareAccountIDInvalid: 'Enter a 32-character hexadecimal Cloudflare Account ID',
+        cloudflareTokenRequired: 'Enter a Cloudflare API Token for this provider',
+        cloudflareTokenInvalid: 'Cloudflare API Tokens cannot contain whitespace or control characters',
+        apiKeyRequired: "Enter a standard OpenAI API key; switching providers does not reuse another provider's credentials",
+        providerInvalid: 'Select a supported media provider'
+      },
       title: 'Account Management',
       description: 'Manage AI platform accounts and credentials',
       createAccount: 'Create Account',
@@ -749,6 +760,7 @@ export default {
         capabilityChatCompletions: 'Chat Completions',
         capabilityChatCompletionsAuto: 'Chat Completions (auto probe)',
         capabilityEmbeddings: 'Embeddings',
+        capabilitySpeech: 'Speech synthesis',
         responsesStatusAutoSupported: 'Auto probe: Responses',
         responsesStatusAutoUnsupported: 'Auto probe: Chat Completions',
         responsesStatusAutoUnknown: 'Auto probe: unknown',

@@ -19,7 +19,7 @@
             v-model:name="form.name"
             v-model:notes="form.notes"
             :source="upstreamGroupSource"
-            :allow-auto="account.type === 'apikey'"
+            :allow-auto="account.type === 'apikey' && !activeMediaProvider"
             :auto="upstreamGroupSyncEnabled"
             @update:auto="setUpstreamGroupSync"
           />
@@ -42,7 +42,14 @@
 
       <!-- API Key fields (only for apikey type) -->
       <div v-if="account.type === 'apikey'" class="space-y-4">
-        <div v-if="!isCNApiKeyAccount || editApiProtocol !== 'adaptive'">
+        <MediaProviderFields
+          v-if="account.platform === 'openai'"
+          v-model:provider="mediaProvider"
+          v-model:account-id="mediaAccountID"
+          v-model:token="mediaToken"
+          :can-keep-token="originalMediaProvider === 'cloudflare' && Boolean(account.credentials_status?.has_api_key ?? account.credentials?.api_key)"
+        />
+        <div v-if="!activeMediaProvider && (!isCNApiKeyAccount || editApiProtocol !== 'adaptive')">
           <label class="input-label">{{ t('admin.accounts.baseUrl') }}</label>
           <input
             v-model="editBaseUrl"
@@ -76,7 +83,7 @@
             @select="onCnPresetSelect"
           />
         </div>
-        <div v-else>
+        <div v-else-if="!activeMediaProvider">
           <label class="input-label">{{ t('admin.accounts.cnProviders.apiProtocol.endpoints') }}</label>
           <div class="mt-2 space-y-3">
             <div v-for="item in editAdaptiveProtocolOptions" :key="item.value">
@@ -239,7 +246,7 @@
           </div>
           <p class="input-hint mt-2">{{ t('admin.accounts.cnProviders.zhipuTeam.hint') }}</p>
         </div>
-        <div>
+        <div v-if="!activeMediaProvider">
           <label class="input-label">{{ t('admin.accounts.apiKey') }}</label>
           <input
             v-model="editApiKey"
@@ -2282,7 +2289,7 @@
       </div>
 
       <div
-        v-if="account?.type === 'apikey'"
+        v-if="account?.type === 'apikey' && !activeMediaProvider"
         class="flex items-center justify-between gap-4 border-t border-gray-200 pt-4 dark:border-dark-600"
       >
         <div>
@@ -3404,6 +3411,8 @@
 </template>
 
 <script setup lang="ts">
+import MediaProviderFields from './MediaProviderFields.vue'
+import { applyMediaProviderCredentials, cloudflareAccountID } from './credentialsBuilder'
 import { ref, reactive, computed, watch, nextTick, onBeforeUnmount, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
@@ -3678,6 +3687,11 @@ interface TempUnschedRuleForm {
 const submitting = ref(false)
 const editBaseUrl = ref('https://api.anthropic.com')
 const editApiKey = ref('')
+const mediaProvider = ref('')
+const mediaAccountID = ref('')
+const mediaToken = ref('')
+const originalMediaProvider = computed(() => typeof props.account?.credentials?.media_provider === 'string' ? props.account.credentials.media_provider : '')
+const activeMediaProvider = computed(() => props.account?.platform === 'openai' && props.account.type === 'apikey' ? mediaProvider.value : '')
 
 // ── 国产供应商（Kimi / Zhipu / DeepSeek）account_mode / api_protocol 编辑 ──
 // account_mode 决定额度/余额监控路径，api_protocol 决定转发端点与格式；
@@ -4558,7 +4572,7 @@ const billingBaseUrl = computed(() => (
 const savedBillingBaseUrl = ref('')
 const upstreamGroupSource = computed(() => {
   const account = props.account
-  if (!account) return null
+  if (!account || activeMediaProvider.value) return null
   const apiKey = editApiKey.value.trim()
   if (apiKey && billingBaseUrl.value) {
     return { platform: account.platform, base_url: billingBaseUrl.value, api_key: apiKey, proxy_id: form.proxy_id }
@@ -4996,7 +5010,9 @@ const syncFormFromAccount = (newAccount: Account | null) => {
               : 'https://api.anthropic.com'
     editBaseUrl.value = isCNApiKeyAccount.value && editApiProtocol.value === 'adaptive'
       ? editAdaptiveBaseUrls.value.chat_completions
-      : (credentials.base_url as string) || platformDefaultUrl
+      : newAccount.platform === 'openai' && originalMediaProvider.value === 'cloudflare'
+        ? platformDefaultUrl
+        : (credentials.base_url as string) || platformDefaultUrl
 
     // Load model mappings and detect mode
     loadModelRestrictionFromMapping(credentials.model_mapping as Record<string, unknown> | undefined)
@@ -5092,6 +5108,9 @@ const syncFormFromAccount = (newAccount: Account | null) => {
     selectedErrorCodes.value = []
   }
   editApiKey.value = ''
+  mediaProvider.value = newAccount.platform === 'openai' ? originalMediaProvider.value : ''
+  mediaAccountID.value = cloudflareAccountID(newAccount.credentials?.base_url)
+  mediaToken.value = ''
   savedBillingBaseUrl.value = billingBaseUrl.value
 }
 
@@ -5734,9 +5753,9 @@ const handleSubmit = async () => {
     if (props.account.type === 'apikey') {
       if (form.name === props.account.name) delete updatePayload.name
       if (form.notes === (props.account.notes || '')) delete updatePayload.notes
-      updatePayload.upstream_billing_group_sync_enabled = upstreamGroupSyncEnabled.value
-      updatePayload.upstream_billing_probe_enabled = upstreamBillingAutoProbeEnabled.value
-      updatePayload.upstream_billing_rate_sync_enabled = upstreamBillingRateSyncEnabled.value
+      updatePayload.upstream_billing_group_sync_enabled = !activeMediaProvider.value && upstreamGroupSyncEnabled.value
+      updatePayload.upstream_billing_probe_enabled = !activeMediaProvider.value && upstreamBillingAutoProbeEnabled.value
+      updatePayload.upstream_billing_rate_sync_enabled = !activeMediaProvider.value && upstreamBillingRateSyncEnabled.value
       if (upstreamBillingRateSyncEnabled.value) {
         delete updatePayload.rate_multiplier
       }
@@ -5751,7 +5770,7 @@ const handleSubmit = async () => {
       // Always update credentials for apikey type to handle model mapping changes
       const newCredentials: Record<string, unknown> = {
         ...currentCredentials,
-        base_url: newBaseUrl
+        ...(!activeMediaProvider.value ? { base_url: newBaseUrl } : {})
       }
 
       // 国产供应商：模式与协议写入凭据（决定额度/余额探测与转发端点/格式）。
@@ -5794,7 +5813,19 @@ const handleSubmit = async () => {
       // 两者都无才报错。
       const hasExistingApiKey =
         props.account.credentials_status?.has_api_key ?? Boolean(currentCredentials.api_key)
-      if (editApiKey.value.trim()) {
+      if (props.account.platform === 'openai') {
+        const mediaError = applyMediaProviderCredentials(newCredentials, {
+          provider: activeMediaProvider.value,
+          originalProvider: originalMediaProvider.value,
+          accountID: mediaAccountID.value,
+          apiKey: activeMediaProvider.value === 'cloudflare' ? mediaToken.value : editApiKey.value,
+          hasExistingApiKey
+        })
+        if (mediaError) {
+          appStore.showError(t(`admin.accounts.media.${mediaError}`))
+          return
+        }
+      } else if (editApiKey.value.trim()) {
         newCredentials.api_key = editApiKey.value.trim()
       } else if (!hasExistingApiKey) {
         appStore.showError(t('admin.accounts.apiKeyIsRequired'))
