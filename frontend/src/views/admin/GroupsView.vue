@@ -3895,6 +3895,17 @@
                       <div class="mt-1 break-all text-xs text-gray-500 dark:text-gray-400">
                         {{ route.upstream_model || route.public_model }}
                       </div>
+                      <div class="mt-1 flex flex-wrap items-center gap-1.5">
+                        <span
+                          class="badge"
+                          :class="route.availability === 'unavailable' ? 'badge-danger' : route.availability === 'available' ? 'badge-success' : 'badge-gray'"
+                        >
+                          {{ compositeRouteAvailabilityLabel(route) }}
+                        </span>
+                        <span v-if="route.blocking_reason" class="break-all text-xs text-gray-500 dark:text-gray-400">
+                          {{ route.blocking_reason }}
+                        </span>
+                      </div>
                     </td>
                     <td class="px-3 py-2">
                       <div class="text-gray-700 dark:text-gray-300">
@@ -4568,6 +4579,7 @@ const compositeRouteEndpointOptions = computed(() => [
     value: "embeddings",
     label: t("admin.groups.compositeRoutes.endpoints.embeddings"),
   },
+  { value: "audio_speech", label: t("admin.groups.compositeRoutes.endpoints.audioSpeech") },
   { value: "images", label: t("admin.groups.compositeRoutes.endpoints.images") },
   { value: "gemini", label: t("admin.groups.compositeRoutes.endpoints.gemini") },
 ]);
@@ -6405,6 +6417,13 @@ const handleDuplicate = async (group: AdminGroup) => {
 const compositeRouteMatchLabel = (matchType: CompositeRouteMatchType) =>
   compositeRouteMatchOptions.value.find((option) => option.value === matchType)
     ?.label || matchType;
+
+const compositeRouteAvailabilityLabel = (route: CompositeModelRoute) => {
+  const status = route.availability === "unavailable" && route.blocking_reason === "endpoint_not_integrated"
+    ? "notIntegrated"
+    : route.availability || "undeclared";
+  return t(`admin.groups.compositeRoutes.availability.${status}`);
+};
 
 const formatCompositeEndpoint = (endpoint: CompositeRouteEndpoint) =>
   compositeRouteEndpointOptions.value.find((option) => option.value === endpoint)

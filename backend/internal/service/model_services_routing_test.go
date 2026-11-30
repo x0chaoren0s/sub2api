@@ -173,6 +173,67 @@ func TestModelServicesResponsesImageIntentKeepsImageBridgeAtScheduler(t *testing
 	}
 }
 
+func TestModelServicesCompositeRouteStopsAdvertisingRetiredTarget(t *testing.T) {
+	groupID := int64(990090)
+	account := newCodexModelsAPIKeyTestAccount("https://models.example/v1")
+	account.SetUpstreamModelMetadataSnapshot(UpstreamModelMetadataSnapshot{
+		CatalogModelIDs: []string{"current"}, Models: map[string]UpstreamModelMetadata{"current": {ID: "current"}},
+	})
+	route := CompositeModelRoute{ID: 1, GroupID: groupID, PublicModel: "business-model", UpstreamModel: "retired",
+		TargetPlatform: PlatformOpenAI, Endpoint: CompositeRouteEndpointResponses, MatchType: CompositeRouteMatchExact, Enabled: true}
+	svc := &GatewayService{
+		accountRepo:       &modelsListAccountRepoStub{byGroup: map[int64][]Account{groupID: {*account}}},
+		compositeResolver: NewCompositeRouteResolver(compositeRouteRepoStub{routes: []CompositeModelRoute{route}}),
+	}
+	models, err := svc.GetCompositeRouteModels(t.Context(), &groupID, CompositeRouteEndpointResponses, false)
+	require.NoError(t, err)
+	require.Empty(t, models)
+	models, err = svc.GetCompositeRouteModels(t.Context(), &groupID, "", true)
+	require.NoError(t, err)
+	require.Empty(t, models)
+	body, err := buildCodexModelsManifestForAccounts(PlatformComposite, []string{route.PublicModel}, []Account{*account}, &Group{ID: groupID, Platform: PlatformComposite}, []CompositeModelRoute{route}, true)
+	require.NoError(t, err)
+	require.Empty(t, codexManifestModelSlugs(t, body))
+	routes, err := svc.compositeResolver.repo.ListByGroup(t.Context(), groupID, true)
+	require.NoError(t, err)
+	require.Equal(t, []CompositeModelRoute{route}, routes, "discovery must preserve the route definition")
+}
+
+func TestModelServicesCompositeRouteRequiresUsableSourceAccount(t *testing.T) {
+	groupID := int64(990095)
+	route := CompositeModelRoute{ID: 1, GroupID: groupID, PublicModel: "business-model", UpstreamModel: "target",
+		TargetPlatform: PlatformOpenAI, Endpoint: CompositeRouteEndpointResponses, MatchType: CompositeRouteMatchExact, Enabled: true}
+	allowed := Account{ID: 990096, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true,
+		Credentials: map[string]any{"model_mapping": map[string]any{"target": "target"}}}
+	blocked := Account{ID: 990097, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true,
+		Credentials: map[string]any{"model_mapping": map[string]any{"other": "other"}}}
+	for _, tt := range []struct {
+		name     string
+		accounts []Account
+		want     []string
+	}{
+		{"no source", nil, []string{}},
+		{"wrong platform", []Account{{ID: 990098, Platform: PlatformAnthropic}}, []string{}},
+		{"mapping denies target", []Account{blocked}, []string{}},
+		{"allowed target", []Account{allowed}, []string{"business-model"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			svc := &GatewayService{
+				accountRepo:       &modelsListAccountRepoStub{byGroup: map[int64][]Account{groupID: tt.accounts}},
+				compositeResolver: NewCompositeRouteResolver(compositeRouteRepoStub{routes: []CompositeModelRoute{route}}),
+			}
+			for _, endpoint := range []string{"", CompositeRouteEndpointResponses} {
+				models, err := svc.GetCompositeRouteModels(t.Context(), &groupID, endpoint, endpoint == "")
+				require.NoError(t, err)
+				require.Equal(t, tt.want, models)
+			}
+			routes, err := svc.compositeResolver.repo.ListByGroup(t.Context(), groupID, true)
+			require.NoError(t, err)
+			require.Equal(t, []CompositeModelRoute{route}, routes)
+		})
+	}
+}
+
 func TestModelServicesSchedulerRechecksRevokedMetadataBeforeReturning(t *testing.T) {
 	for _, advanced := range []bool{false, true} {
 		for _, acquired := range []bool{false, true} {

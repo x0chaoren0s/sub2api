@@ -714,6 +714,8 @@ export interface CompositeModelRoute {
   priority: number
   enabled: boolean
   notes: string
+  readonly availability?: 'available' | 'unavailable' | 'undeclared'
+  readonly blocking_reason?: string
   created_at?: string
   updated_at?: string
 }

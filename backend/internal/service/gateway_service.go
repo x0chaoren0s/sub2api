@@ -1680,7 +1680,67 @@ func (s *GatewayService) GetCompositeRouteModels(ctx context.Context, groupID *i
 	if s == nil || s.compositeResolver == nil || groupID == nil {
 		return nil, nil
 	}
-	return s.compositeResolver.ListExactPublicModels(ctx, *groupID, endpoint, includeSystemOne)
+	models, err := s.compositeResolver.ListExactPublicModels(ctx, *groupID, endpoint, includeSystemOne)
+	if err != nil || len(models) == 0 {
+		return models, err
+	}
+	var accounts []Account
+	if s.accountRepo != nil {
+		accounts, err = s.accountRepo.ListSchedulableByGroupID(ctx, *groupID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	routes, err := s.compositeResolver.repo.ListByGroup(ctx, *groupID, false)
+	if err != nil {
+		return nil, err
+	}
+	filtered := make([]string, 0, len(models))
+	for _, model := range models {
+		endpoints := []string{normalizeCompositeRouteEndpoint(endpoint)}
+		if endpoint == "" {
+			for _, route := range routes {
+				if route.PublicModel == model {
+					endpoints = append(endpoints, normalizeCompositeRouteEndpoint(route.Endpoint))
+				}
+			}
+		}
+		available := false
+		for _, candidateEndpoint := range endpoints {
+			route, matched := matchCompositeRoute(routes, model, candidateEndpoint)
+			if !matched {
+				continue
+			}
+			target := strings.TrimSpace(route.UpstreamModel)
+			if target == "" {
+				target = model
+			}
+			for i := range accounts {
+				account := &accounts[i]
+				if account.Platform != route.TargetPlatform {
+					continue
+				}
+				if !account.IsModelSupported(target) || !catalogEntryIntegrated(account, target, nil) {
+					continue
+				}
+				if endpoint == CompositeRouteEndpointResponses && !includeSystemOne && !catalogEntryIsChat(account, target, nil) {
+					continue
+				}
+				available = true
+				break
+			}
+			// Only old routes without a concrete target platform retain their
+			// legacy listing behavior; concrete routes require an eligible source.
+			available = available || !isConcreteRequestPlatform(route.TargetPlatform)
+			if available {
+				break
+			}
+		}
+		if available {
+			filtered = append(filtered, model)
+		}
+	}
+	return filtered, nil
 }
 
 func (s *GatewayService) FilterCompositeCodexModels(ctx context.Context, groupID int64, models []string) ([]string, error) {

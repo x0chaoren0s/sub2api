@@ -1185,6 +1185,12 @@ export default {
         empty: '暂无 Composite 路由',
         publicModel: '公开模型',
         target: '目标',
+        availability: {
+          available: '已声明可用',
+          unavailable: '目标已失效',
+          undeclared: '未声明',
+          notIntegrated: '未接入'
+        },
         scope: '范围',
         priority: '优先级',
         addRoute: '添加路由',

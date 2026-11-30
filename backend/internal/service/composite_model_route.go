@@ -61,6 +61,9 @@ type CompositeModelRoute struct {
 	Notes          string    `json:"notes"`
 	CreatedAt      time.Time `json:"created_at"`
 	UpdatedAt      time.Time `json:"updated_at"`
+	// Computed only for the administrator list, never persisted.
+	Availability   string `json:"availability,omitempty"`
+	BlockingReason string `json:"blocking_reason,omitempty"`
 }
 
 type CompositeRoutePreviewRequest struct {
@@ -144,4 +147,100 @@ func normalizeCompositeRouteInput(input CompositeRouteInput) CompositeRouteInput
 	}
 	input.Notes = strings.TrimSpace(input.Notes)
 	return input
+}
+
+func compositeRouteAvailability(route CompositeModelRoute, accounts []Account, accountsKnown bool) (string, string) {
+	if !route.Enabled {
+		return "unavailable", "disabled"
+	}
+	model := strings.TrimSpace(route.UpstreamModel)
+	if model == "" {
+		if normalizeCompositeRouteMatchType(route.MatchType) == CompositeRouteMatchPrefix {
+			return "undeclared", "dynamic_target"
+		}
+		model = strings.TrimSpace(route.PublicModel)
+	}
+	if !accountsKnown {
+		return "undeclared", "account_catalog_unavailable"
+	}
+
+	blockingReason, unknownReason := "target_not_available", ""
+	for i := range accounts {
+		account := &accounts[i]
+		if account.Platform != route.TargetPlatform || !account.IsSchedulable() || !account.IsModelSupported(model) {
+			continue
+		}
+		target := account.GetMappedModel(model)
+		if account.IsOpenAIPassthroughEnabled() {
+			target = model
+		}
+		snapshot := account.GetUpstreamModelMetadataSnapshot()
+		if snapshot == nil {
+			unknownReason = "catalog_undeclared"
+			continue
+		}
+		metadata, known := snapshot.Models[target]
+		if !known {
+			metadata, known = snapshot.Models[normalizeRequestedModelForLookup(account.Platform, target)]
+		}
+		if !known {
+			if snapshot.CatalogModelIDs == nil {
+				unknownReason = "catalog_undeclared"
+			} else {
+				unknownReason = "endpoint_undeclared"
+			}
+			continue
+		}
+		// Compatibility defaults in ModelSupportsEndpoint are not evidence that
+		// an undeclared target or endpoint has been verified.
+		if metadata.SupportedEndpoints == nil && len(metadata.DeclaredEndpoints) == 0 && len(ModelServiceKinds(metadata)) == 0 {
+			unknownReason = "endpoint_undeclared"
+			continue
+		}
+		endpoints := compositeRouteAvailabilityEndpoints(route.Endpoint, metadata)
+		if endpoints == nil {
+			unknownReason = "endpoint_undeclared"
+			continue
+		}
+		blockingReason = "endpoint_not_integrated"
+		for _, endpoint := range endpoints {
+			endpoint = normalizeModelServiceEndpoint(endpoint)
+			kind := endpointModelServiceKind(endpoint)
+			if kind == "" || !ModelSupportsEndpoint(account, model, endpoint) || !modelServiceEndpointIntegrated(account, kind, endpoint) {
+				continue
+			}
+			if endpoint == "/v1/responses" && account.IsOpenAICompatible() &&
+				!account.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilityResponses) {
+				continue
+			}
+			return "available", ""
+		}
+	}
+	if unknownReason != "" {
+		return "undeclared", unknownReason
+	}
+	return "unavailable", blockingReason
+}
+
+func compositeRouteAvailabilityEndpoints(endpoint string, metadata UpstreamModelMetadata) []string {
+	switch normalizeCompositeRouteEndpoint(endpoint) {
+	case CompositeRouteEndpointAny:
+		if metadata.SupportedEndpoints != nil {
+			return metadata.SupportedEndpoints
+		}
+		return metadata.DeclaredEndpoints
+	case CompositeRouteEndpointMessages:
+		return []string{"/v1/messages"}
+	case CompositeRouteEndpointResponses:
+		return []string{"/v1/responses"}
+	case CompositeRouteEndpointChatCompletions:
+		return []string{"/v1/chat/completions"}
+	case CompositeRouteEndpointEmbeddings:
+		return []string{"/v1/embeddings"}
+		return []string{"/v1/audio/speech"}
+	case CompositeRouteEndpointImages:
+		return []string{"/v1/images", "/v1/images/generations", "/v1/images/edits"}
+	default:
+		return nil
+	}
 }

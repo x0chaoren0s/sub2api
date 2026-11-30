@@ -1804,13 +1804,26 @@ func TestGatewayModels_CompositeExactRoutesRespectTypeSafeIsolation(t *testing.T
 		{PublicModel: "systemone-legacy-alias", TargetPlatform: service.PlatformTypeSafe, MatchType: service.CompositeRouteMatchExact, Enabled: true},
 		{PublicModel: "jev-latest", TargetPlatform: service.PlatformTypeSafe, MatchType: service.CompositeRouteMatchExact, Enabled: true},
 		{PublicModel: "responses-alias", TargetPlatform: service.PlatformOpenAI, MatchType: service.CompositeRouteMatchExact, Endpoint: service.CompositeRouteEndpointResponses, Enabled: true},
-		{PublicModel: "image-alias", TargetPlatform: service.PlatformOpenAI, MatchType: service.CompositeRouteMatchExact, Endpoint: service.CompositeRouteEndpointImages, Enabled: true},
+		{PublicModel: "image-alias", UpstreamModel: "gpt-image-2", TargetPlatform: service.PlatformOpenAI, MatchType: service.CompositeRouteMatchExact, Endpoint: service.CompositeRouteEndpointImages, Enabled: true},
 	}}
-	h := newGatewayModelsHandlerForTest(&gatewayModelsAccountRepoStub{}, routes)
+	h := newGatewayModelsHandlerForTest(&gatewayModelsAccountRepoStub{byGroup: map[int64][]service.Account{
+		groupID: {
+			{ID: 1, Platform: service.PlatformOpenAI, Type: service.AccountTypeAPIKey, Status: service.StatusActive, Schedulable: true, Credentials: map[string]any{
+				"model_mapping": map[string]any{"responses-alias": "responses-alias", "gpt-image-2": "gpt-image-2"},
+			}},
+			{ID: 2, Platform: service.PlatformTypeSafe, Type: service.AccountTypeAPIKey, Status: service.StatusActive, Schedulable: true, Credentials: map[string]any{
+				"model_mapping": map[string]any{
+					"systemone-any-alias": "jev-latest", "systemone-responses-alias": "jev-latest",
+					"systemone-legacy-alias": "jev-latest", "jev-latest": "jev-latest",
+				},
+			}},
+		},
+	}}, routes)
 	wantModels := make([]string, 0, len(routes.routes))
 	for _, route := range routes.routes {
 		wantModels = append(wantModels, route.PublicModel)
 	}
+	wantModels = append(wantModels, "gpt-image-2")
 	for _, allowlisted := range []bool{false, true} {
 		name := "unrestricted"
 		if allowlisted {
@@ -1820,7 +1833,7 @@ func TestGatewayModels_CompositeExactRoutesRespectTypeSafeIsolation(t *testing.T
 			group := &service.Group{ID: groupID, Platform: service.PlatformComposite}
 			if allowlisted {
 				group.ModelAllowlist = service.GroupModelAllowlist{Enabled: true, Models: []string{
-					"systemone-any-alias", "systemone-responses-alias", "systemone-legacy-alias", "jev-latest", "responses-alias", "image-alias",
+					"systemone-any-alias", "systemone-responses-alias", "systemone-legacy-alias", "jev-latest", "responses-alias", "image-alias", "gpt-image-2",
 				}}
 			}
 			for _, codex := range []bool{false, true} {
@@ -1912,8 +1925,19 @@ func TestGatewayModels_CompositeCodexFiltersEffectiveResponsesRoutes(t *testing.
 							PublicModel: "responses-control", TargetPlatform: service.PlatformOpenAI, MatchType: service.CompositeRouteMatchExact, Endpoint: service.CompositeRouteEndpointResponses, Enabled: true,
 						})
 					}
+					sourceAccounts := append([]service.Account(nil), scenario.accounts...)
+					sourceAccounts = append(sourceAccounts, service.Account{
+						ID: 90, Platform: service.PlatformTypeSafe, Type: service.AccountTypeAPIKey, Status: service.StatusActive, Schedulable: true,
+						Credentials: map[string]any{"model_mapping": map[string]any{scenario.model: "jev-latest"}},
+					})
+					if scenario.name != "fallback default override" {
+						sourceAccounts = append(sourceAccounts, service.Account{
+							ID: 91, Platform: service.PlatformOpenAI, Type: service.AccountTypeAPIKey, Status: service.StatusActive, Schedulable: true,
+							Credentials: map[string]any{"model_mapping": map[string]any{"responses-control": "responses-control"}},
+						})
+					}
 					h := newGatewayModelsHandlerForTest(&gatewayModelsAccountRepoStub{
-						byGroup: map[int64][]service.Account{groupID: scenario.accounts},
+						byGroup: map[int64][]service.Account{groupID: sourceAccounts},
 					}, &gatewayModelsRouteRepoStub{routes: routes})
 					group := &service.Group{ID: groupID, Platform: service.PlatformComposite}
 					if allowlisted {

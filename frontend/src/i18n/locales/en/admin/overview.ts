@@ -1188,6 +1188,12 @@ export default {
         empty: 'No composite routes configured',
         publicModel: 'Public Model',
         target: 'Target',
+        availability: {
+          available: 'Declared available',
+          unavailable: 'Target unavailable',
+          undeclared: 'Undeclared',
+          notIntegrated: 'Not integrated'
+        },
         scope: 'Scope',
         priority: 'Priority',
         addRoute: 'Add Route',

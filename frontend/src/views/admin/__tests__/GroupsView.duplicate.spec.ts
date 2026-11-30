@@ -14,6 +14,7 @@ const {
   getUsageSummary,
   getCapacitySummary,
   getLiveCapability,
+  listCompositeRoutes,
   showSuccess,
   showError
 } = vi.hoisted(() => ({
@@ -24,6 +25,7 @@ const {
   getUsageSummary: vi.fn(),
   getCapacitySummary: vi.fn(),
   getLiveCapability: vi.fn(),
+  listCompositeRoutes: vi.fn(),
   showSuccess: vi.fn(),
   showError: vi.fn()
 }))
@@ -39,6 +41,7 @@ vi.mock('@/api/admin', () => ({
       getUsageSummary,
       getCapacitySummary,
       getLiveCapability,
+      listCompositeRoutes,
       getAll: vi.fn(),
       create: vi.fn(),
       update: updateGroup,
@@ -188,6 +191,7 @@ describe('GroupsView duplicate action', () => {
       getUsageSummary,
       getCapacitySummary,
       getLiveCapability,
+      listCompositeRoutes,
       showSuccess,
       showError
     ]) {
@@ -211,6 +215,7 @@ describe('GroupsView duplicate action', () => {
     getUsageSummary.mockResolvedValue([])
     getCapacitySummary.mockResolvedValue([])
     getLiveCapability.mockResolvedValue({ supported: false })
+    listCompositeRoutes.mockResolvedValue([])
   })
 
   afterEach(() => {
@@ -242,6 +247,39 @@ describe('GroupsView duplicate action', () => {
     expect(wrapper.find('[data-testid="group-composite-routes"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="group-rate-multipliers"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="group-rpm-overrides"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('marks unavailable and undeclared Composite targets without assuming omitted availability is usable', async () => {
+    listGroups.mockResolvedValueOnce({
+      items: [{ ...sourceGroup, platform: 'composite' }], total: 1, page: 1, page_size: 20, pages: 1
+    })
+    const baseRoute = {
+      group_id: 42, match_type: 'exact', target_platform: 'openai',
+      endpoint: 'embeddings', priority: 100, enabled: true, notes: ''
+    }
+    listCompositeRoutes.mockResolvedValue([
+      { ...baseRoute, id: 1, public_model: 'retired', upstream_model: 'gone', availability: 'unavailable', blocking_reason: 'target_model_retired' },
+      { ...baseRoute, id: 2, public_model: 'unsupported', upstream_model: 'image-model', availability: 'unavailable', blocking_reason: 'endpoint_not_integrated' },
+      { ...baseRoute, id: 3, public_model: 'legacy', upstream_model: 'legacy-model' },
+      { ...baseRoute, id: 4, public_model: 'unknown', upstream_model: '', availability: 'undeclared' },
+      { ...baseRoute, id: 5, public_model: 'declared', upstream_model: 'vector', availability: 'available' }
+    ])
+    const wrapper = mountView()
+    await flushPromises()
+    await wrapper.get('[data-testid="group-composite-routes"]').trigger('click')
+    await flushPromises()
+
+    const routes = wrapper.findAll('tbody tr')
+    expect(routes).toHaveLength(5)
+    const targetText = (model: string) => routes.find(row => row.findAll('td')[0].get('div').text() === model)!.findAll('td')[1].text()
+    expect(targetText('retired')).toContain('admin.groups.compositeRoutes.availability.unavailable')
+    expect(targetText('retired')).toContain('target_model_retired')
+    expect(targetText('unsupported')).toContain('admin.groups.compositeRoutes.availability.notIntegrated')
+    expect(targetText('legacy')).toContain('admin.groups.compositeRoutes.availability.undeclared')
+    expect(targetText('unknown')).toContain('admin.groups.compositeRoutes.availability.undeclared')
+    expect(targetText('declared')).toContain('admin.groups.compositeRoutes.availability.available')
+    expect(targetText('legacy')).not.toContain('admin.groups.compositeRoutes.availability.available')
     wrapper.unmount()
   })
 

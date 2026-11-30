@@ -144,7 +144,22 @@ func (s *adminServiceImpl) ListCompositeRoutes(ctx context.Context, groupID int6
 	if s.compositeRouteRepo == nil {
 		return nil, fmt.Errorf("composite route repository is not configured")
 	}
-	return s.compositeRouteRepo.ListByGroup(ctx, groupID, true)
+	routes, err := s.compositeRouteRepo.ListByGroup(ctx, groupID, true)
+	if err != nil || len(routes) == 0 {
+		return routes, err
+	}
+	var accounts []Account
+	accountsKnown := false
+	if s.accountRepo != nil {
+		accounts, err = s.accountRepo.ListSchedulableByGroupID(ctx, groupID)
+		accountsKnown = err == nil
+	}
+	// Availability is a read projection; repository definitions remain intact.
+	routes = append([]CompositeModelRoute(nil), routes...)
+	for i := range routes {
+		routes[i].Availability, routes[i].BlockingReason = compositeRouteAvailability(routes[i], accounts, accountsKnown)
+	}
+	return routes, nil
 }
 
 func (s *adminServiceImpl) CreateCompositeRoute(ctx context.Context, groupID int64, input CompositeRouteInput) (*CompositeModelRoute, error) {

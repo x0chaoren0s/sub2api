@@ -945,6 +945,12 @@ func buildCodexModelsManifestForAccounts(
 		for _, model := range modelIDs {
 			target := model
 			platform := effectivePlatform
+			if effectivePlatform == PlatformComposite {
+				resolvedPlatform, resolvedTarget, resolved := resolveCodexCompositeModelTarget(model, accounts, compositeRoutes, compositeRoutesAvailable)
+				if resolved && isConcreteRequestPlatform(resolvedPlatform) {
+					platform, target = resolvedPlatform, resolvedTarget
+				}
+			}
 			for i := range accounts {
 				account := &accounts[i]
 				if platform != PlatformComposite && account.Platform != platform &&
