@@ -41,7 +41,7 @@ func accountModelServiceMetadata(account *Account, model string) UpstreamModelMe
 	target := accountModelServiceTarget(account, model)
 	metadata, known := account.GetUpstreamModelMetadata(target)
 	if !known {
-		metadata, _ = account.GetUpstreamModelMetadata(normalizeRequestedModelForLookup(account.Platform, target))
+		metadata, known = account.GetUpstreamModelMetadata(normalizeRequestedModelForLookup(account.Platform, target))
 	}
 	metadata.ID = model
 	// An explicit purpose takes precedence over the model name. An explicit
@@ -53,6 +53,16 @@ func accountModelServiceMetadata(account *Account, model string) UpstreamModelMe
 		account.Type == AccountTypeAPIKey && isGeminiCompatibleImageModel(target)) ||
 		account.IsGrok() && isGrokImageGenerationModel(target)
 	if !imageAdapter {
+		// Older Codex snapshots predate purpose fields. Entries discovered in
+		// that manifest are Responses drivers, unlike arbitrary API-key IDs.
+		if known && account.IsOpenAIOAuthLike() && !isCodexDedicatedMediaModel(target) {
+			metadata.ServiceKinds = []string{"chat"}
+			metadata.OutputModalities = []string{"text"}
+			if metadata.SupportedEndpoints == nil && metadata.DeclaredEndpoints == nil {
+				metadata.SupportedEndpoints = []string{"/v1/responses"}
+			}
+			metadata.ClassificationSource = "provider_adapter"
+		}
 		return metadata
 	}
 	metadata.ServiceKinds = []string{"images"}

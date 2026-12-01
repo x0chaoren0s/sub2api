@@ -709,6 +709,7 @@ func upstreamMetadataFromModelsDevModel(modelID string, model modelsDevModel) Up
 		Reasoning:                reasoning,
 		SupportedReasoningLevels: levels,
 		InputModalities:          normalizeCodexInputModalities(model.Modalities.Input),
+		OutputModalities:         normalizeModelServiceStrings(model.Modalities.Output),
 		ContextWindow:            model.Limit.Context,
 		MaxContextWindow:         model.Limit.Context,
 		MaxOutputTokens:          model.Limit.Output,
@@ -718,6 +719,10 @@ func upstreamMetadataFromModelsDevModel(modelID string, model modelsDevModel) Up
 	}
 	if strings.TrimSpace(model.ID) != "" {
 		metadata.ID = strings.TrimSpace(model.ID)
+	}
+	metadata.ServiceKinds = ModelServiceKinds(metadata)
+	if len(metadata.OutputModalities) > 0 {
+		metadata.ClassificationSource = "models.dev"
 	}
 	return metadata
 }
