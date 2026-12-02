@@ -236,24 +236,24 @@ func cloudflareCatalogEntry(model cloudflareCatalogModel) map[string]any {
 // https://developers.cloudflare.com/workers-ai/models/stable-diffusion-xl-base-1.0/schema-input.json
 func cloudflareImagesRunBody(parsed *OpenAIImagesRequest, model string) ([]byte, error) {
 	if parsed == nil || parsed.IsEdits() || parsed.Multipart {
-		return nil, fmt.Errorf("Cloudflare supports JSON images/generations only; image edits are not supported")
+		return nil, fmt.Errorf("cloudflare supports JSON images/generations only; image edits are not supported")
 	}
 	if parsed.Stream || parsed.N != 1 {
-		return nil, fmt.Errorf("Cloudflare image generation requires stream=false and n=1")
+		return nil, fmt.Errorf("cloudflare image generation requires stream=false and n=1")
 	}
 	if parsed.ResponseFormat != "" && parsed.ResponseFormat != "b64_json" {
-		return nil, fmt.Errorf("Cloudflare image generation supports response_format=b64_json only")
+		return nil, fmt.Errorf("cloudflare image generation supports response_format=b64_json only")
 	}
 	if !cloudflareModelName.MatchString(model) {
-		return nil, fmt.Errorf("Cloudflare requires a native @cf/author/model or @hf/author/model ID")
+		return nil, fmt.Errorf("cloudflare requires a native @cf/author/model or @hf/author/model ID")
 	}
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(parsed.Body, &raw); err != nil || raw == nil {
-		return nil, fmt.Errorf("Cloudflare image request must be a JSON object")
+		return nil, fmt.Errorf("cloudflare image request must be a JSON object")
 	}
 	var prompt string
 	if err := json.Unmarshal(raw["prompt"], &prompt); err != nil || strings.TrimSpace(prompt) == "" {
-		return nil, fmt.Errorf("Cloudflare image generation requires a nonempty prompt")
+		return nil, fmt.Errorf("cloudflare image generation requires a nonempty prompt")
 	}
 	run := map[string]any{"prompt": prompt}
 	sdxl := model == "@cf/stabilityai/stable-diffusion-xl-base-1.0"
@@ -265,54 +265,54 @@ func cloudflareImagesRunBody(parsed *OpenAIImagesRequest, model string) ([]byte,
 		case "n":
 			var n int
 			if err := json.Unmarshal(value, &n); err != nil || n != 1 {
-				return nil, fmt.Errorf("Cloudflare image generation requires n=1")
+				return nil, fmt.Errorf("cloudflare image generation requires n=1")
 			}
 		case "stream":
 			var stream bool
 			if err := json.Unmarshal(value, &stream); err != nil || stream {
-				return nil, fmt.Errorf("Cloudflare image generation does not support streaming")
+				return nil, fmt.Errorf("cloudflare image generation does not support streaming")
 			}
 		case "size":
 			var size string
 			if err := json.Unmarshal(value, &size); err != nil || !sdxl {
-				return nil, fmt.Errorf("Cloudflare size is supported only for the stable-diffusion-xl-base-1.0 adapter")
+				return nil, fmt.Errorf("cloudflare size is supported only for the stable-diffusion-xl-base-1.0 adapter")
 			}
 			parts := strings.Split(size, "x")
 			if len(parts) != 2 {
-				return nil, fmt.Errorf("Cloudflare size must be WIDTHxHEIGHT")
+				return nil, fmt.Errorf("cloudflare size must be WIDTHxHEIGHT")
 			}
 			width, errW := strconv.Atoi(parts[0])
 			height, errH := strconv.Atoi(parts[1])
 			if errW != nil || errH != nil || width < 256 || width > 2048 || height < 256 || height > 2048 {
-				return nil, fmt.Errorf("Cloudflare width and height must be integers between 256 and 2048")
+				return nil, fmt.Errorf("cloudflare width and height must be integers between 256 and 2048")
 			}
 			run["width"], run["height"] = width, height
 		case "seed", "num_steps", "steps":
 			if (!sdxl && !flux) || (name == "steps" && !flux) || (name == "num_steps" && !sdxl) {
-				return nil, fmt.Errorf("Cloudflare model does not support parameter %q", name)
+				return nil, fmt.Errorf("cloudflare model does not support parameter %q", name)
 			}
 			var number int64
 			if err := json.Unmarshal(value, &number); err != nil ||
 				(name == "seed" && number < 0) ||
 				(name == "steps" && (number < 1 || number > 8)) ||
 				(name == "num_steps" && (number < 1 || number > 20)) {
-				return nil, fmt.Errorf("invalid Cloudflare parameter %q", name)
+				return nil, fmt.Errorf("invalid cloudflare parameter %q", name)
 			}
 			run[name] = number
 		case "negative_prompt":
 			var text string
 			if !sdxl || json.Unmarshal(value, &text) != nil {
-				return nil, fmt.Errorf("Cloudflare model does not support parameter %q", name)
+				return nil, fmt.Errorf("cloudflare model does not support parameter %q", name)
 			}
 			run[name] = text
 		case "guidance":
 			var number float64
 			if !sdxl || json.Unmarshal(value, &number) != nil || number < 0 {
-				return nil, fmt.Errorf("invalid Cloudflare parameter %q", name)
+				return nil, fmt.Errorf("invalid cloudflare parameter %q", name)
 			}
 			run[name] = number
 		default:
-			return nil, fmt.Errorf("Cloudflare image generation does not support parameter %q", name)
+			return nil, fmt.Errorf("cloudflare image generation does not support parameter %q", name)
 		}
 	}
 	return json.Marshal(run)
@@ -329,27 +329,27 @@ func cloudflareImageResponse(body []byte, contentType string) ([]byte, error) {
 			} `json:"result"`
 		}
 		if err := json.Unmarshal(body, &response); err != nil || (response.Success != nil && !*response.Success) || len(response.Errors) > 0 {
-			return nil, fmt.Errorf("Cloudflare image generation returned an unsuccessful response")
+			return nil, fmt.Errorf("cloudflare image generation returned an unsuccessful response")
 		}
 		var err error
 		imageBytes, err = base64.StdEncoding.DecodeString(response.Result.Image)
 		if err != nil {
-			return nil, fmt.Errorf("Cloudflare image generation returned invalid base64")
+			return nil, fmt.Errorf("cloudflare image generation returned invalid base64")
 		}
 	}
 	if len(imageBytes) == 0 {
-		return nil, fmt.Errorf("Cloudflare image generation returned no image")
+		return nil, fmt.Errorf("cloudflare image generation returned no image")
 	}
 	config, _, err := image.DecodeConfig(bytes.NewReader(imageBytes))
 	if err != nil || config.Width <= 0 || config.Height <= 0 {
-		return nil, fmt.Errorf("Cloudflare image generation returned invalid image data")
+		return nil, fmt.Errorf("cloudflare image generation returned invalid image data")
 	}
 	// A valid header alone does not establish a complete generated image.
 	if int64(config.Width)*int64(config.Height) > 4096*4096 {
-		return nil, fmt.Errorf("Cloudflare image dimensions exceed the supported limit")
+		return nil, fmt.Errorf("cloudflare image dimensions exceed the supported limit")
 	}
 	if _, _, err := image.Decode(bytes.NewReader(imageBytes)); err != nil {
-		return nil, fmt.Errorf("Cloudflare image generation returned incomplete image data")
+		return nil, fmt.Errorf("cloudflare image generation returned incomplete image data")
 	}
 	return json.Marshal(map[string]any{
 		"created": time.Now().Unix(),

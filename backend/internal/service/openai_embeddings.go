@@ -222,16 +222,16 @@ func openAIEmbeddingsBusinessErrorStatus(body []byte) (int, bool) {
 
 func validateOpenAIEmbeddingsResponse(requestBody, responseBody []byte) error {
 	if !gjson.ValidBytes(responseBody) || !gjson.ParseBytes(responseBody).IsObject() {
-		return errors.New("Invalid JSON in upstream embeddings response")
+		return errors.New("invalid JSON in upstream embeddings response")
 	}
 	data := gjson.GetBytes(responseBody, "data")
 	if !data.IsArray() || len(data.Array()) == 0 {
-		return errors.New("Upstream embeddings response has no embeddings")
+		return errors.New("upstream embeddings response has no embeddings")
 	}
 	items := data.Array()
 	count, documentCounts, known := openAIEmbeddingsInputCounts(gjson.GetBytes(requestBody, "input"))
 	if known && len(items) != count {
-		return fmt.Errorf("Upstream embeddings response count does not match input: got %d, want %d", len(items), count)
+		return fmt.Errorf("upstream embeddings response count does not match input: got %d, want %d", len(items), count)
 	}
 
 	seenDocuments := make([]int, len(documentCounts))
@@ -239,27 +239,27 @@ func validateOpenAIEmbeddingsResponse(requestBody, responseBody []byte) error {
 	allDocumentIndices := len(documentCounts) > 0
 	for _, item := range items {
 		if !item.IsObject() {
-			return errors.New("Invalid item in upstream embeddings response")
+			return errors.New("invalid item in upstream embeddings response")
 		}
 		vector := item.Get("embedding")
 		switch {
 		case vector.IsArray():
 			coordinates := vector.Array()
 			if len(coordinates) == 0 {
-				return errors.New("Upstream embeddings response has an empty vector")
+				return errors.New("upstream embeddings response has an empty vector")
 			}
 			for _, coordinate := range coordinates {
 				if coordinate.Type != gjson.Number || math.IsNaN(coordinate.Float()) || math.IsInf(coordinate.Float(), 0) {
-					return errors.New("Upstream embeddings response has an invalid vector coordinate")
+					return errors.New("upstream embeddings response has an invalid vector coordinate")
 				}
 			}
 		case vector.Type == gjson.String:
 			decoded, err := base64.StdEncoding.Strict().DecodeString(vector.String())
 			if err != nil || len(decoded) == 0 || base64.StdEncoding.EncodeToString(decoded) != vector.String() {
-				return errors.New("Upstream embeddings response has an invalid base64 vector")
+				return errors.New("upstream embeddings response has an invalid base64 vector")
 			}
 		default:
-			return errors.New("Upstream embeddings response has an invalid vector")
+			return errors.New("upstream embeddings response has an invalid vector")
 		}
 		documentKey := ""
 		if len(documentCounts) > 0 {
@@ -268,7 +268,7 @@ func validateOpenAIEmbeddingsResponse(requestBody, responseBody []byte) error {
 				allDocumentIndices = false
 			} else {
 				if documentIndex.Type != gjson.Number || documentIndex.Float() != float64(documentIndex.Int()) || documentIndex.Int() < 0 || documentIndex.Int() >= int64(len(documentCounts)) {
-					return errors.New("Upstream embeddings response has an invalid document index")
+					return errors.New("upstream embeddings response has an invalid document index")
 				}
 				seenDocuments[documentIndex.Int()]++
 				documentKey = strconv.FormatInt(documentIndex.Int(), 10)
@@ -276,11 +276,11 @@ func validateOpenAIEmbeddingsResponse(requestBody, responseBody []byte) error {
 		}
 		if index := item.Get("index"); index.Exists() {
 			if index.Type != gjson.Number || index.Float() != float64(index.Int()) || index.Int() < 0 || index.Int() >= int64(len(items)) {
-				return errors.New("Upstream embeddings response has an invalid index")
+				return errors.New("upstream embeddings response has an invalid index")
 			}
 			key := documentKey + ":" + strconv.FormatInt(index.Int(), 10)
 			if seenIndices[key] {
-				return errors.New("Upstream embeddings response has duplicate indices")
+				return errors.New("upstream embeddings response has duplicate indices")
 			}
 			seenIndices[key] = true
 		}
@@ -288,7 +288,7 @@ func validateOpenAIEmbeddingsResponse(requestBody, responseBody []byte) error {
 	if allDocumentIndices {
 		for index, expected := range documentCounts {
 			if seenDocuments[index] != expected {
-				return errors.New("Upstream embeddings response count does not match document chunks")
+				return errors.New("upstream embeddings response count does not match document chunks")
 			}
 		}
 	}

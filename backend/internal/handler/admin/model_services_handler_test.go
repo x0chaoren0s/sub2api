@@ -326,7 +326,8 @@ func TestModelServicesListDefaultsAndOversizedPageStayEmpty(t *testing.T) {
 
 func TestModelServicesListUsesSelectedPurposeStatusForMixedModels(t *testing.T) {
 	account := modelServicesTestAccount(1, "mixed-purpose provider", nil)
-	snapshot := account.Extra[service.UpstreamModelMetadataExtraKey].(map[string]any)
+	snapshot, ok := account.Extra[service.UpstreamModelMetadataExtraKey].(map[string]any)
+	require.True(t, ok)
 	snapshot["catalog_model_ids"] = []string{"embed"}
 	snapshot["models"] = map[string]any{"embed": map[string]any{
 		"id": "embed", "service_kinds": []string{"embeddings", "tts"},

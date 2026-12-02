@@ -156,7 +156,9 @@ func TestOpenAIForwardModelEndpointAdmissionUsesMappedTargetOnce(t *testing.T) {
 			account := admissionCatalogAccount("target", []string{test.endpoint})
 			account.Credentials["model_mapping"] = map[string]any{"target": "wrong"}
 			if test.defaultModel == "" {
-				account.Credentials["model_mapping"].(map[string]any)["alias"] = "target"
+				mapping, ok := account.Credentials["model_mapping"].(map[string]any)
+				require.True(t, ok)
+				mapping["alias"] = "target"
 			}
 			rec, upstream, result, err := forwardModelAdmissionFixture(t, test.entry, "alias", test.defaultModel, account)
 			require.NoError(t, err)

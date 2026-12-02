@@ -160,23 +160,23 @@ func (s *AccountTestService) fetchFreeTTSModelCatalog(ctx context.Context, accou
 		// the much larger translation-language picker.
 		key := freeTTSGoogleLanguageData.FindSubmatch(body)
 		if len(key) != 2 {
-			return nil, nil, fmt.Errorf("Google TTS supported language data is unavailable")
+			return nil, nil, fmt.Errorf("google TTS supported language data is unavailable")
 		}
 		callback := regexp.MustCompile(`AF_initDataCallback\(\{key:\s*'` + regexp.QuoteMeta(string(key[1])) + `'[^<]*?\bdata:\s*`)
 		location := callback.FindIndex(body)
 		if location == nil {
-			return nil, nil, fmt.Errorf("Google TTS supported language callback is unavailable")
+			return nil, nil, fmt.Errorf("google TTS supported language callback is unavailable")
 		}
 		var data [][][]json.RawMessage
 		if err := json.NewDecoder(bytes.NewReader(body[location[1]:])).Decode(&data); err != nil || len(data) != 1 {
-			return nil, nil, fmt.Errorf("Google TTS supported language data is invalid")
+			return nil, nil, fmt.Errorf("google TTS supported language data is invalid")
 		}
 		for _, pair := range data[0] {
 			var id string
 			var limit int
 			if len(pair) != 2 || json.Unmarshal(pair[0], &id) != nil || json.Unmarshal(pair[1], &limit) != nil ||
 				!freeTTSIdentifier.MatchString(id) || id == "auto" || limit <= 0 {
-				return nil, nil, fmt.Errorf("Google TTS supported language entry is invalid")
+				return nil, nil, fmt.Errorf("google TTS supported language entry is invalid")
 			}
 			names[id] = id
 		}
@@ -295,7 +295,7 @@ func synthesizeFreeTTSEdge(ctx context.Context, upstream HTTPUpstream, account *
 	}
 	token := freeTTSEdgeToken.FindSubmatch(page)
 	if len(token) != 3 {
-		return nil, headers, fmt.Errorf("Bing translator token is unavailable")
+		return nil, headers, fmt.Errorf("bing translator token is unavailable")
 	}
 	cookies := (&http.Response{Header: headers}).Cookies()
 	cookieParts := make([]string, 0, len(cookies))
@@ -320,7 +320,7 @@ func synthesizeFreeTTSEdge(ctx context.Context, upstream HTTPUpstream, account *
 		return nil, headers, err
 	}
 	if err := validateSpeechAudio(audio, headers.Get("Content-Type"), "mp3"); err != nil {
-		return nil, headers, fmt.Errorf("Bing TTS returned invalid audio: %w", err)
+		return nil, headers, fmt.Errorf("bing TTS returned invalid audio: %w", err)
 	}
 	return audio, headers, nil
 }
@@ -332,7 +332,7 @@ func synthesizeFreeTTSGoogle(ctx context.Context, upstream HTTPUpstream, account
 	}
 	session, build := freeTTSGoogleSession.FindSubmatch(page), freeTTSGoogleBuild.FindSubmatch(page)
 	if len(session) != 2 || len(build) != 2 {
-		return nil, headers, fmt.Errorf("Google Translate session is unavailable")
+		return nil, headers, fmt.Errorf("google Translate session is unavailable")
 	}
 	query := url.Values{"rpcids": {"jQ1olc"}, "f.sid": {string(session[1])}, "bl": {string(build[1])}, "hl": {language},
 		"soc-app": {"1"}, "soc-platform": {"1"}, "soc-device": {"1"}, "_reqid": {strconv.FormatInt(time.Now().UnixMilli()%100000000, 10)}, "rt": {"c"}}
@@ -365,18 +365,18 @@ func parseFreeTTSGoogleAudio(body []byte) ([]byte, error) {
 			}
 			var values []json.RawMessage
 			if json.Unmarshal([]byte(value), &values) != nil || len(values) == 0 {
-				return nil, fmt.Errorf("Google TTS returned invalid audio payload")
+				return nil, fmt.Errorf("google TTS returned invalid audio payload")
 			}
 			var encoded string
 			if json.Unmarshal(values[0], &encoded) != nil || encoded == "" {
-				return nil, fmt.Errorf("Google TTS returned no audio")
+				return nil, fmt.Errorf("google TTS returned no audio")
 			}
 			audio, err := base64.StdEncoding.Strict().DecodeString(encoded)
 			if err != nil || len(audio) == 0 {
-				return nil, fmt.Errorf("Google TTS returned invalid base64 audio")
+				return nil, fmt.Errorf("google TTS returned invalid base64 audio")
 			}
 			return audio, nil
 		}
 	}
-	return nil, fmt.Errorf("Google TTS returned no speech RPC audio")
+	return nil, fmt.Errorf("google TTS returned no speech RPC audio")
 }
