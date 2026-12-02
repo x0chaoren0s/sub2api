@@ -8,14 +8,28 @@
 - `.env`：密钥和连接池参数（不入库，权限 600）
 - `apply-brand.sh` + `home.html`：把站名、副标题、自定义首页写入设置表并重启 app
 
+### 镜像标签约定（重要）
+
+`docker-compose.yml` 的应用镜像行必须保持参数化：
+
+    image: orbiqo:${ORBIQO_TAG:-dev}
+
+**不要**把这一行改成硬编码标签（如 `orbiqo:model-services-xxx`）。切换版本只改服务器 `.env` 里的 `ORBIQO_TAG`，例如 `ORBIQO_TAG=dev`。原因：compose 只比较配置里的镜像名，硬编码旧标签时，即使新镜像已 `docker load`，`docker compose up -d` 也会认为无变化而跳过重建，导致"传了镜像但线上没更新"。测试过某个标签后，记得把 `.env` 改回要长期运行的值。compose 里的服务名是 `sub2api`（容器名 `orbiqo-app`），指定服务重建时用 `docker compose -p orbiqo up -d sub2api`。
+
 ## 构建镜像（本机）
 
-Dockerfile 里的 `corepack` 走不了 HTTP 代理，用临时副本构建，不改仓库里的文件：
+代理环境下 `corepack prepare pnpm@9` 拉版本元数据、`proxy.golang.org` 拉模块、`dl-cdn.alpinelinux.org` 装包都可能失败。用临时副本构建，不改仓库里的文件：
 
-    sed 's|^RUN corepack enable \&\& corepack prepare pnpm@9 --activate|RUN NODE_USE_ENV_PROXY=1 corepack enable \&\& NODE_USE_ENV_PROXY=1 corepack prepare pnpm@9 --activate|' Dockerfile > /tmp/Dockerfile.proxy
+    python3 - <<'PY'
+    s = open('Dockerfile').read()
+    s = s.replace('RUN corepack enable && corepack prepare pnpm@9 --activate', 'RUN npm install -g pnpm@9.15.9')
+    s = s.replace('RUN apk add --no-cache git ca-certificates tzdata',
+                  'RUN sed -i "s|https://dl-cdn.alpinelinux.org|https://mirrors.aliyun.com|g" /etc/apk/repositories && apk add --no-cache git ca-certificates tzdata')
+    open('/tmp/Dockerfile.proxy', 'w').write(s)
+    PY
     docker build -f /tmp/Dockerfile.proxy \
       --build-arg HTTP_PROXY=$PROXY --build-arg HTTPS_PROXY=$PROXY --build-arg NO_PROXY=localhost,127.0.0.1 \
-      --build-arg GOPROXY=https://proxy.golang.org,direct --build-arg GOSUMDB=sum.golang.org \
+      --build-arg GOPROXY=https://goproxy.cn,direct --build-arg GOSUMDB=sum.golang.google.cn \
       -t orbiqo:dev .
 
 ## 更新上线
