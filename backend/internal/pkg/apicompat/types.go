@@ -7,6 +7,8 @@ package apicompat
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"io"
 )
 
 // ---------------------------------------------------------------------------
@@ -522,6 +524,57 @@ type ResponsesError struct {
 	Message string `json:"message"`
 }
 
+func unmarshalFlexibleCode(raw json.RawMessage) (string, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return "", nil
+	}
+	if trimmed[0] == '"' {
+		var s string
+		if err := json.Unmarshal(trimmed, &s); err != nil {
+			return "", err
+		}
+		return s, nil
+	}
+	if trimmed[0] == '-' || (trimmed[0] >= '0' && trimmed[0] <= '9') {
+		dec := json.NewDecoder(bytes.NewReader(trimmed))
+		dec.UseNumber()
+		var n json.Number
+		if err := dec.Decode(&n); err != nil {
+			return "", fmt.Errorf("invalid error code: %s", string(trimmed))
+		}
+		if dec.More() {
+			return "", fmt.Errorf("invalid error code: %s", string(trimmed))
+		}
+		var extra any
+		if err := dec.Decode(&extra); err != io.EOF {
+			return "", fmt.Errorf("invalid error code: %s", string(trimmed))
+		}
+		return n.String(), nil
+	}
+	return "", fmt.Errorf("invalid error code: %s", string(trimmed))
+}
+
+// UnmarshalJSON accepts both string and numeric "code" values from OpenAI-compatible upstreams.
+func (e *ResponsesError) UnmarshalJSON(data []byte) error {
+	type alias ResponsesError
+	var parsed alias
+	aux := struct {
+		*alias
+		Code json.RawMessage `json:"code"`
+	}{alias: &parsed}
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	code, err := unmarshalFlexibleCode(aux.Code)
+	if err != nil {
+		return err
+	}
+	parsed.Code = code
+	*e = ResponsesError(parsed)
+	return nil
+}
+
 // ResponsesIncompleteDetails explains why a response is incomplete.
 type ResponsesIncompleteDetails struct {
 	Reason string `json:"reason"` // "max_output_tokens" | "content_filter"
@@ -784,6 +837,26 @@ type ResponsesStreamEvent struct {
 	// when it is absent, so it is always emitted — no omitempty. Same rule as
 	// ResponsesResponse.CreatedAt. Zero is a valid first-event value.
 	SequenceNumber int `json:"sequence_number"`
+}
+
+// UnmarshalJSON accepts both string and numeric "code" values from OpenAI-compatible upstreams.
+func (e *ResponsesStreamEvent) UnmarshalJSON(data []byte) error {
+	type alias ResponsesStreamEvent
+	var parsed alias
+	aux := struct {
+		*alias
+		Code json.RawMessage `json:"code,omitempty"`
+	}{alias: &parsed}
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	code, err := unmarshalFlexibleCode(aux.Code)
+	if err != nil {
+		return err
+	}
+	parsed.Code = code
+	*e = ResponsesStreamEvent(parsed)
+	return nil
 }
 
 // ---------------------------------------------------------------------------
