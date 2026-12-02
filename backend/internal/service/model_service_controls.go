@@ -153,9 +153,11 @@ func (s *GatewayService) FilterHiddenModelServiceIDs(ctx context.Context, group 
 	}
 	var routes []CompositeModelRoute
 	if platform == PlatformComposite && s.compositeResolver != nil && s.compositeResolver.repo != nil {
-		routes, err = s.compositeResolver.repo.ListByGroup(ctx, group.ID, false)
-		if err != nil {
-			return nil, err
+		// Route lookup failure keeps the account-derived catalog. A missing
+		// route table is not evidence that mapped models are unavailable.
+		listed, listErr := s.compositeResolver.repo.ListByGroup(ctx, group.ID, false)
+		if listErr == nil {
+			routes = listed
 		}
 	}
 	filtered := make([]string, 0, len(models))

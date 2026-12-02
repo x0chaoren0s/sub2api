@@ -46,17 +46,17 @@ func isCloudflareImageModel(model string) bool {
 
 func cloudflareWorkersAIBaseURL(account *Account) (string, error) {
 	if account == nil {
-		return "", fmt.Errorf("Cloudflare account is required")
+		return "", fmt.Errorf("cloudflare account is required")
 	}
 	raw := strings.TrimSpace(account.GetCredential("base_url"))
 	u, err := url.Parse(raw)
 	if err != nil || u == nil || u.Scheme != "https" || u.Host != "api.cloudflare.com" ||
 		u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.RawPath != "" {
-		return "", fmt.Errorf("Cloudflare base_url must be https://api.cloudflare.com/client/v4/accounts/{account_id}/ai")
+		return "", fmt.Errorf("cloudflare base_url must be https://api.cloudflare.com/client/v4/accounts/{account_id}/ai")
 	}
 	u.Path = strings.TrimRight(u.Path, "/")
 	if !cloudflareAccountPath.MatchString(u.Path) {
-		return "", fmt.Errorf("Cloudflare base_url requires a 32 character account ID and the /ai path")
+		return "", fmt.Errorf("cloudflare base_url requires a 32 character account ID and the /ai path")
 	}
 	return u.String(), nil
 }

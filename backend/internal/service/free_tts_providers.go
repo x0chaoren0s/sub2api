@@ -90,7 +90,7 @@ func freeTTSRequest(ctx context.Context, upstream HTTPUpstream, account *Account
 	if resp == nil || resp.Body == nil {
 		return nil, nil, fmt.Errorf("free TTS upstream returned no response")
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, freeTTSBodyLimit+1))
 	if err != nil {
 		return nil, resp.Header, fmt.Errorf("read free TTS response: %w", err)

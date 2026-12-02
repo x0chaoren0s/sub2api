@@ -183,7 +183,9 @@ func TestCompositeRouteAvailabilityCombinesAccountEvidenceConservatively(t *test
 	blocked := compositeAvailabilityAccount()
 	blocked.Credentials[openAIEndpointCapabilitiesCredentialKey] = []string{"chat_completions"}
 	metadataOnly := compositeAvailabilityAccount()
-	delete(metadataOnly.Extra[UpstreamModelMetadataExtraKey].(map[string]any), "catalog_model_ids")
+	metadataSnapshot, ok := metadataOnly.Extra[UpstreamModelMetadataExtraKey].(map[string]any)
+	require.True(t, ok)
+	delete(metadataSnapshot, "catalog_model_ids")
 	for _, tc := range []struct {
 		name         string
 		accounts     []Account
@@ -220,7 +222,9 @@ func TestCompositeRouteAvailabilityRequiresEndpointEvidenceAndIntegration(t *tes
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			account := compositeAvailabilityAccount()
-			account.Extra[UpstreamModelMetadataExtraKey].(map[string]any)["models"] = map[string]any{"current": tc.metadata}
+			metadataSnapshot, ok := account.Extra[UpstreamModelMetadataExtraKey].(map[string]any)
+			require.True(t, ok)
+			metadataSnapshot["models"] = map[string]any{"current": tc.metadata}
 			for key, value := range tc.extra {
 				account.Extra[key] = value
 			}

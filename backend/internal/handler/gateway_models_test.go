@@ -219,8 +219,8 @@ func TestGatewayCompositeRouteModelsAppearInBothCatalogs(t *testing.T) {
 	}{
 		{"routes", routes, nil, []string{"mapped-model", "route-only", "image-only"}},
 		{"allowlist", routes, []string{"route-only", "disabled", "unknown"}, []string{"route-only"}},
-		{"lookup failure", &gatewayModelsRouteRepoStub{err: errors.New("unavailable")}, nil, []string{}},
-		{"allowlisted lookup failure", &gatewayModelsRouteRepoStub{err: errors.New("unavailable")}, []string{"mapped-model", "unknown"}, []string{}},
+		{"lookup failure", &gatewayModelsRouteRepoStub{err: errors.New("unavailable")}, nil, []string{"mapped-model"}},
+		{"allowlisted lookup failure", &gatewayModelsRouteRepoStub{err: errors.New("unavailable")}, []string{"mapped-model", "unknown"}, []string{"mapped-model"}},
 		{"no route repo", nil, nil, []string{"mapped-model"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

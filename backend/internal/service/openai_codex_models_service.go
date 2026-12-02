@@ -959,7 +959,7 @@ func buildCodexModelsManifestForAccounts(
 			for i := range accounts {
 				account := &accounts[i]
 				if platform != PlatformComposite && account.Platform != platform &&
-					!(mixedListingAccountAllowed(platform, account) && mixedListingModelAllowed(platform, model)) {
+					(!mixedListingAccountAllowed(platform, account) || !mixedListingModelAllowed(platform, model)) {
 					continue
 				}
 				if catalogEntryIsChat(account, target, nil) {

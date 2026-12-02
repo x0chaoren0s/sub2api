@@ -165,8 +165,12 @@ func TestModelServiceRowsReportPerPurposeIntegrationAndUnknowns(t *testing.T) {
 	require.NoError(t, json.Unmarshal(data, &row))
 	statuses, ok := row["service_statuses"].(map[string]any)
 	require.True(t, ok, "each purpose must carry its own integration state")
-	require.Equal(t, "integrated", statuses["embeddings"].(map[string]any)["integration_status"])
-	require.Equal(t, "discovered_only", statuses["tts"].(map[string]any)["integration_status"])
+	embeddings, ok := statuses["embeddings"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, "integrated", embeddings["integration_status"])
+	tts, ok := statuses["tts"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, "discovered_only", tts["integration_status"])
 }
 
 func TestNativeModelServiceRowsRespectAccountDisabledState(t *testing.T) {

@@ -95,7 +95,7 @@ func (s *OpenAIGatewayService) ForwardSpeech(ctx context.Context, c *gin.Context
 	if err != nil {
 		return nil, s.handleOpenAIUpstreamTransportError(ctx, c, account, err, false)
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	audio, err := ReadUpstreamResponseBody(response.Body, s.cfg, c, openAITooLargeError)
 	if err != nil {
 		return nil, err
