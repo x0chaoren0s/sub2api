@@ -49,7 +49,7 @@ async function mountView(path = '/admin/model-services') {
       stubs: {
         AppLayout: defineComponent({ template: '<main><slot /></main>' }),
         Select: defineComponent({
-          name: 'Select', props: ['modelValue', 'options'], emits: ['update:modelValue', 'search'],
+          name: 'AccountSelect', props: ['modelValue', 'options'], emits: ['update:modelValue', 'search'],
           template: '<select name="account_id" :value="modelValue" @change="$emit(\'update:modelValue\', $event.target.value)"><option v-for="option in options" :key="option.value" :value="option.value">{{ option.label }}</option></select>'
         }),
         EditAccountModal: defineComponent({
