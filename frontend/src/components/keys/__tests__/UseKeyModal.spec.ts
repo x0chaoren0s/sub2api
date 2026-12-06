@@ -919,7 +919,7 @@ describe('UseKeyModal', () => {
     await flushPromises()
 
     expect(fetchMock).toHaveBeenCalledWith(
-      'https://example.com/v1/models?client_version=0.158.0',
+      'https://example.com/v1/models?format=codex',
       expect.objectContaining({
         headers: expect.objectContaining({ Authorization: 'Bearer sk-composite-test' })
       })
@@ -1197,7 +1197,7 @@ describe('UseKeyModal', () => {
 
     const routedConfig = wrapper.findAll('pre code')
       .map((code) => code.text())
-      .find((content) => content.includes('[model_providers.sub2api]'))!
+      .find((content) => content.includes('[model_providers.orbiqo]'))!
     expect(routedConfig).not.toContain('disable_response_storage')
     expect(routedConfig).not.toContain('windows_wsl_setup_acknowledged')
     expect(routedConfig).not.toMatch(/^network_access = "enabled"$/m)

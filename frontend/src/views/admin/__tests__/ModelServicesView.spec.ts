@@ -129,7 +129,7 @@ describe('ModelServicesView', () => {
     expect(getAccounts).toHaveBeenCalledWith(1, 50, expect.objectContaining({ lite: 'true' }))
     expect(wrapper.get('select[name="account_id"]').text()).toContain('Source 7 (#7)')
     getAccounts.mockResolvedValueOnce({ items: [{ id: 91, name: 'Remote account' }], total: 1 })
-    wrapper.findComponent({ name: 'Select' }).vm.$emit('search', 'Remote')
+    wrapper.findComponent({ name: 'AccountSelect' }).vm.$emit('search', 'Remote')
     await flushPromises()
     expect(getAccounts).toHaveBeenLastCalledWith(1, 50, expect.objectContaining({ search: 'Remote', lite: 'true' }))
     await wrapper.get('select[name="account_id"]').setValue('91')

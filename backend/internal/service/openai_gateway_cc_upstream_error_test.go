@@ -200,7 +200,7 @@ func TestCCMislabeledSSEDoesNotBufferUntilEOF(t *testing.T) {
 		}),
 	}
 	svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig()}
-	scan := svc.scanCCStream(c, resp, "test", "", time.Now(), func(*apicompat.ChatCompletionsChunk) { emitted = true })
+	scan := svc.scanCCStream(c, resp, nil, "", "test", "", time.Now(), func(*apicompat.ChatCompletionsChunk) { emitted = true })
 	require.NoError(t, scan.Err)
 	require.True(t, emitted)
 }
