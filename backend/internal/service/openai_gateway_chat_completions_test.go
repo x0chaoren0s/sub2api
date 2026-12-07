@@ -1875,3 +1875,82 @@ func TestGPT61SolOnlyChatFallbackRejectsToolsAndDisabledReasoning(t *testing.T) 
 		}
 	}
 }
+
+func TestForwardAsChatCompletions_CodexOAuthReplaysTurnStateAndAlignsSessionID(t *testing.T) {
+	t.Parallel()
+	gin.SetMode(gin.TestMode)
+
+	firstResp := openAICompatSSECompletedResponse("resp_chat_oauth_first", "gpt-5.4")
+	firstResp.Header.Set("x-codex-turn-state", "turn_state_chat_1")
+	upstream := &httpUpstreamRecorder{responses: []*http.Response{
+		firstResp,
+		openAICompatSSECompletedResponse("resp_chat_oauth_second", "gpt-5.4"),
+		openAICompatSSECompletedResponse("resp_chat_oauth_failover", "gpt-5.4"),
+	}}
+	svc := &OpenAIGatewayService{
+		cfg:          &config.Config{Security: config.SecurityConfig{URLAllowlist: config.URLAllowlistConfig{Enabled: false}}},
+		httpUpstream: upstream,
+	}
+	t.Cleanup(svc.CloseOpenAIWSPool)
+
+	account1 := &Account{
+		ID:          101,
+		Name:        "openai-oauth-1",
+		Platform:    PlatformOpenAI,
+		Type:        AccountTypeOAuth,
+		Concurrency: 1,
+		Credentials: map[string]any{
+			"access_token":       "oauth-token-1",
+			"chatgpt_account_id": "chatgpt-acc-1",
+		},
+	}
+	account2 := &Account{
+		ID:          102,
+		Name:        "openai-oauth-2",
+		Platform:    PlatformOpenAI,
+		Type:        AccountTypeOAuth,
+		Concurrency: 1,
+		Credentials: map[string]any{
+			"access_token":       "oauth-token-2",
+			"chatgpt_account_id": "chatgpt-acc-2",
+		},
+	}
+
+	send := func(acc *Account, body []byte) {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body))
+		c.Request.Header.Set("Content-Type", "application/json")
+		c.Set("api_key", &APIKey{ID: 99})
+		res, err := svc.ForwardAsChatCompletions(context.Background(), c, acc, body, "stable-chat-cache-key", "gpt-5.4")
+		require.NoError(t, err)
+		require.NotNil(t, res)
+	}
+
+	firstBody := []byte(`{"model":"gpt-5.4","messages":[{"role":"system","content":"be concise"},{"role":"user","content":"turn 1"}],"stream":false}`)
+	secondBody := []byte(`{"model":"gpt-5.4","messages":[{"role":"system","content":"be concise"},{"role":"user","content":"turn 1"},{"role":"assistant","content":"ok"},{"role":"user","content":"turn 2"}],"stream":false}`)
+
+	send(account1, firstBody)
+	send(account1, secondBody)
+	send(account2, secondBody)
+
+	require.Len(t, upstream.requests, 3)
+
+	expectedAcc1Session := generateSessionUUID(isolateOpenAIUpstreamSessionID(99, account1, "stable-chat-cache-key"))
+	require.Empty(t, upstream.requests[0].Header.Get("x-codex-turn-state"))
+	require.Empty(t, upstream.requests[0].Header.Get("conversation_id"))
+	require.Equal(t, expectedAcc1Session, upstream.requests[0].Header.Get("session_id"))
+	require.Equal(t, expectedAcc1Session, gjson.GetBytes(upstream.bodies[0], "prompt_cache_key").String())
+
+	require.Equal(t, "turn_state_chat_1", upstream.requests[1].Header.Get("x-codex-turn-state"))
+	require.Empty(t, upstream.requests[1].Header.Get("conversation_id"))
+	require.Equal(t, expectedAcc1Session, upstream.requests[1].Header.Get("session_id"))
+	require.Equal(t, expectedAcc1Session, gjson.GetBytes(upstream.bodies[1], "prompt_cache_key").String())
+
+	expectedAcc2Session := generateSessionUUID(isolateOpenAIUpstreamSessionID(99, account2, "stable-chat-cache-key"))
+	require.NotEqual(t, expectedAcc1Session, expectedAcc2Session)
+	require.Empty(t, upstream.requests[2].Header.Get("x-codex-turn-state"))
+	require.Empty(t, upstream.requests[2].Header.Get("conversation_id"))
+	require.Equal(t, expectedAcc2Session, upstream.requests[2].Header.Get("session_id"))
+	require.Equal(t, expectedAcc2Session, gjson.GetBytes(upstream.bodies[2], "prompt_cache_key").String())
+}
