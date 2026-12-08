@@ -12,11 +12,11 @@ describe('accountModelCapabilities', () => {
       service_kinds: ['images'], input_modalities: ['text', 'image'], output_modalities: ['image'],
       declared_endpoints: ['/v1/images/generations'], supported_endpoints: ['/v1/images/generations'],
       classification_source: 'native_adapter', integration_status: 'discovered_only',
-      blocking_reason: 'model_not_allowed', metadata: { id: 'native-image' }
+      blocking_reason: 'model_not_allowed', metadata: { id: 'native-image', description: '原生生图模型说明' }
     }])
     expect(rows).toHaveLength(1)
     expect(rows[0]).toMatchObject({
-      id: 'image', upstreamId: 'native-image', serviceKinds: ['images'],
+      id: 'image', upstreamId: 'native-image', description: '原生生图模型说明', serviceKinds: ['images'],
       integrationStatus: 'discovered_only', blockingReason: 'model_not_allowed'
     })
   })

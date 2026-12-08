@@ -18,7 +18,7 @@ describe('account model capability service details', () => {
       id: 7, name: 'Vector source', platform: 'openai', type: 'apikey',
       extra: { upstream_model_metadata: { models: {
         vector: {
-          id: 'vector', service_kinds: ['embeddings'], input_modalities: ['text'],
+          id: 'vector', description: '模型说明第一行\n<script>不执行上游内容</script>', service_kinds: ['embeddings'], input_modalities: ['text'],
           output_modalities: ['embeddings'], declared_endpoints: ['/v1/embeddings'],
           supported_endpoints: []
         }
@@ -41,6 +41,9 @@ describe('account model capability service details', () => {
       }
     })
     await flushPromises()
+    expect(wrapper.find('tbody td').text()).toContain('模型说明第一行')
+    expect(wrapper.find('tbody td').text()).toContain('<script>不执行上游内容</script>')
+    expect(wrapper.find('tbody td script').exists()).toBe(false)
     expect(wrapper.text()).toContain('向量')
     expect(wrapper.text()).toContain('输出')
     expect(wrapper.text()).toContain('仅已发现')

@@ -11,6 +11,7 @@ export interface UpstreamModelMetadataSnapshot {
 export interface AccountModelCapabilityRow {
   id: string
   displayName?: string
+  description?: string
   upstreamId?: string
   creditMultiplier?: string
   pricingLabels: string[]
@@ -134,11 +135,13 @@ function rowFromMetadata(
         (metadata.max_context_window ?? 0) > 0 ||
         (metadata.max_input_tokens ?? 0) > 0 ||
         (metadata.max_output_tokens ?? 0) > 0 ||
-        Boolean(metadata.display_name))
+        Boolean(metadata.display_name) ||
+        Boolean(metadata.description))
   )
   return {
     id,
     displayName: metadata?.display_name,
+    description: asString(metadata?.description),
     upstreamId: upstreamId && upstreamId !== id ? upstreamId : undefined,
     creditMultiplier: formatCreditMultiplier(metadata?.credit_multiplier),
     pricingLabels: metadata?.pricing_labels ?? [],

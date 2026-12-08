@@ -74,6 +74,9 @@
                   <div v-if="row.displayName && row.displayName !== row.id" class="mt-0.5 text-xs text-gray-500">
                     {{ row.displayName }}
                   </div>
+                  <p v-if="row.description" class="mt-1 max-w-sm whitespace-pre-line break-words text-xs leading-relaxed text-gray-500 dark:text-gray-400" data-testid="model-description">
+                    {{ row.description }}
+                  </p>
                   <div v-if="row.upstreamId" class="mt-0.5 text-xs text-gray-400">
                     {{ t('admin.accounts.modelCapabilities.mapsTo', { model: row.upstreamId }) }}
                   </div>
